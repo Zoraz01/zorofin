@@ -206,16 +206,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  void _settings(SettingsPage page, [List<SettingsLink> links = const []]) =>
-      _push(
-        SettingsScreen(
-          page: page,
-          preferences: widget.state.preferences,
-          catalog: widget.catalog,
-          grouped: true,
-          links: links,
-        ),
-      );
+  void _settings(SettingsPage page) {
+    Widget screen() => SettingsScreen(
+      page: page,
+      preferences: widget.state.preferences,
+      catalog: widget.catalog,
+      grouped: true,
+      links: _links(page),
+    );
+
+    // The pushed route stays mounted while the viewer changes sharing.
+    // Recompute the label from the saved opt-in, preserving focus and scroll.
+    _push(
+      page == SettingsPage.display
+          ? ListenableBuilder(
+              listenable: widget.state.recommendations,
+              builder: (_, _) => screen(),
+            )
+          : screen(),
+    );
+  }
 
   List<SettingsLink> _links(SettingsPage page) => switch (page) {
     SettingsPage.account => [
@@ -235,8 +245,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           _toggleRecommendations,
           icon: Icons.tv_rounded,
           subtitle: widget.state.recommendations.enabled
-              ? 'On · titles from this account show on the Fire TV home'
-              : 'Off · keep this account off the Fire TV home',
+              ? 'On · Sharing titles'
+              : 'Off · No titles shared',
         ),
       if (widget.onTeams != null)
         SettingsLink(
@@ -294,7 +304,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           page.icon,
           page == SettingsPage.notifications && widget.onNotifications != null
               ? widget.onNotifications!
-              : () => _settings(page, _links(page)),
+              : () => _settings(page),
           subtitle: _subtitles[page],
         ),
     ];

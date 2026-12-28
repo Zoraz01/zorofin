@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zorofin_tv/app_state.dart';
 import 'package:zorofin_tv/core/catalog.dart';
 import 'package:zorofin_tv/core/home_recommendations.dart';
 import 'package:zorofin_tv/core/jellyfin_client.dart';
 import 'package:zorofin_tv/core/models.dart';
 import 'package:zorofin_tv/core/server_address.dart';
 import 'package:zorofin_tv/core/session_store.dart';
+import 'package:zorofin_tv/ui/screens/profile_screen.dart';
 
 class FixtureClient extends JellyfinClient {
   FixtureClient(Session session)
@@ -113,6 +116,45 @@ void main() {
     );
     await done.future;
   }
+
+  testWidgets('Home & display updates sharing status without reopening', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final state = AppState(await SessionStore.open(), deviceName: 'Test TV');
+    addTearDown(state.dispose);
+    final viewer = account('test');
+    final catalog = FixtureCatalog(viewer.session!);
+    await state.recommendations.use(viewer, catalog);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ProfileScreen(state: state, catalog: catalog),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Home & display'));
+    await tester.pumpAndSettle();
+    final row = find.text('Fire TV home-screen recommendations');
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    final off = find.text('Off · No titles shared');
+    final on = find.text('On · Sharing titles');
+    expect(off, findsOneWidget);
+    for (final action in ['Cancel', 'Enable', 'Turn off']) {
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+      final enabled = action == 'Enable';
+      expect(state.recommendations.enabled, enabled);
+      expect(enabled ? on : off, findsOneWidget);
+      expect(enabled ? off : on, findsNothing);
+    }
+  });
 
   test('default off performs no library lookup and shares nothing', () async {
     final a = account('a');
