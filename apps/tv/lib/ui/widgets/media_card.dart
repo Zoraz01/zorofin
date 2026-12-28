@@ -10,6 +10,7 @@ import '../theme.dart';
 import 'focusable.dart';
 import 'trailer_preview_card.dart';
 import 'home_rail_focus.dart';
+import 'preview_row.dart';
 import 'section_title.dart';
 
 /// Artwork card matching the Apple TV `MediaCard`: 360-wide 16:9 or 212-wide
@@ -30,6 +31,7 @@ class MediaCard extends StatelessWidget {
     this.caption,
     this.preview,
     this.widenOnFocus = false,
+    this.still,
   });
 
   static const posterWidth = 212.0;
@@ -72,6 +74,10 @@ class MediaCard extends StatelessWidget {
   /// Preview video fades over the focused backdrop.
   final Widget? preview;
 
+  /// The widened card's 16:9 still, already being fetched by the caller so it
+  /// is on screen before a trailer fades in. Falls back to the item's backdrop.
+  final ImageProvider? still;
+
   String get _caption {
     if (caption != null) return caption!;
     if (item.isEpisode) return item.episodeLabel;
@@ -91,6 +97,7 @@ class MediaCard extends StatelessWidget {
               : item.quality().thumbnailBadges)
         : const <String>[];
     return Focusable(
+      centerInRow: true,
       autofocus: autofocus,
       focusNode: focusNode,
       onPressed: onPressed,
@@ -100,9 +107,18 @@ class MediaCard extends StatelessWidget {
           : item.name,
       builder: (context, focused) {
         final expanded = widenOnFocus && focused && !landscape;
-        final backdrop = expanded
-            ? catalog.artwork(item, landscape: true, width: 1280)
-            : null;
+        final captions =
+            prefs.showTitles && !PreviewRowScope.captionsHiddenOf(context);
+        final backdrop = !expanded
+            ? null
+            : still ??
+                  switch (catalog.artwork(item, landscape: true, width: 1280)) {
+                    final url? => NetworkImage(
+                      url.toString(),
+                      headers: catalog.imageHeaders,
+                    ),
+                    null => null,
+                  };
         return AnimatedContainer(
           duration: prefs.reduceMotion
               ? Duration.zero
@@ -113,19 +129,12 @@ class MediaCard extends StatelessWidget {
             if (!expanded || focusNode?.hasFocus != true || !context.mounted) {
               return;
             }
-            final target = context.findRenderObject();
-            if (target != null && target.attached) {
-              Scrollable.maybeOf(
-                context,
-                axis: Axis.horizontal,
-              )?.position.ensureVisible(
-                target,
-                alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-                duration: prefs.reduceMotion
-                    ? Duration.zero
-                    : Zoro.focusDuration,
-              );
-            }
+            centerRowCard(
+              context,
+              prefs.reduceMotion || MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : Zoro.focusDuration,
+            );
           },
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -163,9 +172,8 @@ class MediaCard extends StatelessWidget {
                               showTitle: catalog.isPreview,
                             ),
                             if (backdrop != null)
-                              Image.network(
-                                backdrop.toString(),
-                                headers: catalog.imageHeaders,
+                              Image(
+                                image: backdrop,
                                 fit: BoxFit.cover,
                                 // Keep the poster underneath until the backdrop decodes.
                                 frameBuilder: (_, child, frame, sync) =>
@@ -175,8 +183,12 @@ class MediaCard extends StatelessWidget {
                                 errorBuilder: (_, _, _) =>
                                     const SizedBox.shrink(),
                               ),
+                            // Apple TV's widened still: the title over the
+                            // 16:9 art until the trailer fades in over it.
+                            if (expanded) _Wordmark(item.displayTitle),
                             ?preview,
-                            if (preview == null &&
+                            if (!expanded &&
+                                preview == null &&
                                 prefs.showRatings &&
                                 rating != null &&
                                 rating > 0)
@@ -185,7 +197,9 @@ class MediaCard extends StatelessWidget {
                                 right: 8,
                                 child: RatingBadge(rating: rating),
                               ),
-                            if (preview == null && badges.isNotEmpty)
+                            if (!expanded &&
+                                preview == null &&
+                                badges.isNotEmpty)
                               Positioned(
                                 left: 8,
                                 bottom: 16,
@@ -212,7 +226,7 @@ class MediaCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (prefs.showTitles) ...[
+              if (captions) ...[
                 const SizedBox(height: 9),
                 Text(
                   item.displayTitle,
@@ -233,6 +247,32 @@ class MediaCard extends StatelessWidget {
       },
     );
   }
+}
+
+/// The title in large type at the bottom left of a widened card (Apple
+/// `PreviewShelf` wordmark).
+class _Wordmark extends StatelessWidget {
+  const _Wordmark(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.bottomLeft,
+    child: Padding(
+      padding: const EdgeInsets.all(22),
+      child: Text(
+        title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: Zoro.font(34, weight: FontWeight.w800).copyWith(
+          color: Colors.white,
+          height: 1.05,
+          shadows: const [Shadow(color: Color(0x99000000), blurRadius: 8)],
+        ),
+      ),
+    ),
+  );
 }
 
 /// Yellow score and star on a dark capsule (Apple poster rating badge).
@@ -514,68 +554,77 @@ class MediaShelf extends StatelessWidget {
             child: SectionTitle(title),
           ),
           const SizedBox(height: 16),
-          SizedBox(
-            height:
-                MediaCard.heightFor(
-                  landscape: landscape,
-                  prefs: Preferences.valueOf(context),
-                ) +
-                36,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              clipBehavior: Clip.none,
-              padding: const EdgeInsets.symmetric(
-                horizontal: Zoro.gutter,
-                vertical: 18,
-              ),
-              itemCount: items.length + (trailing == null ? 0 : 1),
-              findChildIndexCallback: (key) {
-                if (key == const ValueKey('shelf-browse-all')) {
-                  return items.length * 2;
-                }
-                final index = items.indexWhere(
-                  (item) => ValueKey(item.id) == key,
-                );
-                return index < 0 ? null : index * 2;
-              },
-              separatorBuilder: (_, _) => const SizedBox(width: 28),
-              itemBuilder: (context, i) => i == items.length
-                  ? SizedBox(
-                      key: const ValueKey('shelf-browse-all'),
-                      width: MediaCard.widthFor(
-                        landscape: landscape,
-                        prefs: Preferences.valueOf(context),
-                      ),
-                      child: Center(child: trailing),
-                    )
-                  : previews && !landscape
-                  ? TrailerPreviewCard(
-                      key: ValueKey(items[i].id),
-                      item: items[i],
-                      catalog: catalog,
-                      autofocus: autofocusFirst && i == 0,
-                      onFocus: onFocus == null
-                          ? null
-                          : () => onFocus!(items[i]),
-                      onPressed: () => onOpen(items[i]),
-                    )
-                  : MediaCard(
-                      key: ValueKey(items[i].id),
-                      item: items[i],
-                      catalog: catalog,
-                      landscape: landscape,
-                      autofocus: autofocusFirst && i == 0,
-                      onFocus: onFocus == null
-                          ? null
-                          : () => onFocus!(items[i]),
-                      onPressed: () => onOpen(items[i]),
-                    ),
-            ),
-          ),
+          if (previews && !landscape)
+            PreviewRow(
+              height: _stripHeight(context),
+              captionHeight: _captionHeight(context),
+              builder: (context, focused) => _strip(context, focused),
+            )
+          else
+            SizedBox(height: _stripHeight(context), child: _strip(context)),
         ],
       ),
     );
   }
+
+  double _stripHeight(BuildContext context) =>
+      MediaCard.heightFor(
+        landscape: landscape,
+        prefs: Preferences.valueOf(context),
+      ) +
+      36;
+
+  double _captionHeight(BuildContext context) =>
+      Preferences.valueOf(context).showTitles ? 9 + 34 + 26 : 0;
+
+  Widget _strip(BuildContext context, [ValueChanged<MediaItem>? focused]) =>
+      ListView.separated(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        padding: const EdgeInsets.symmetric(
+          horizontal: Zoro.gutter,
+          vertical: 18,
+        ),
+        itemCount: items.length + (trailing == null ? 0 : 1),
+        findChildIndexCallback: (key) {
+          if (key == const ValueKey('shelf-browse-all')) {
+            return items.length * 2;
+          }
+          final index = items.indexWhere((item) => ValueKey(item.id) == key);
+          return index < 0 ? null : index * 2;
+        },
+        separatorBuilder: (_, _) => const SizedBox(width: 28),
+        itemBuilder: (context, i) => i == items.length
+            ? SizedBox(
+                key: const ValueKey('shelf-browse-all'),
+                width: MediaCard.widthFor(
+                  landscape: landscape,
+                  prefs: Preferences.valueOf(context),
+                ),
+                child: Center(child: trailing),
+              )
+            : previews && !landscape
+            ? TrailerPreviewCard(
+                key: ValueKey(items[i].id),
+                item: items[i],
+                catalog: catalog,
+                autofocus: autofocusFirst && i == 0,
+                onFocus: () {
+                  focused?.call(items[i]);
+                  onFocus?.call(items[i]);
+                },
+                onPressed: () => onOpen(items[i]),
+              )
+            : MediaCard(
+                key: ValueKey(items[i].id),
+                item: items[i],
+                catalog: catalog,
+                landscape: landscape,
+                autofocus: autofocusFirst && i == 0,
+                onFocus: onFocus == null ? null : () => onFocus!(items[i]),
+                onPressed: () => onOpen(items[i]),
+              ),
+      );
 }
 
 /// Shrinks [style] so the longest word in [text] fits on one line within

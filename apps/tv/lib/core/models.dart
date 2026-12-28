@@ -123,6 +123,7 @@ class UserData {
     this.isFavorite,
     this.played,
     this.likes,
+    this.lastPlayedDate,
   });
 
   factory UserData.fromJson(Map<String, dynamic> json) => UserData(
@@ -131,8 +132,11 @@ class UserData {
     isFavorite: _as<bool>(json['IsFavorite']),
     played: _as<bool>(json['Played']),
     likes: _as<bool>(json['Likes']),
+    lastPlayedDate: jellyfinDate(_as<String>(json['LastPlayedDate'])),
   );
 
+  /// When the viewer last played this item (Continue Watching recency).
+  final DateTime? lastPlayedDate;
   final int? playbackPositionTicks;
   final double? playedPercentage;
   final bool? isFavorite;

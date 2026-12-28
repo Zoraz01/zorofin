@@ -1,3 +1,4 @@
+import '../message_layer.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -91,7 +92,11 @@ class _ZorofinPhoneAppState extends State<ZorofinPhoneApp> {
                         media.disableAnimations ||
                         state.preferences.value.reduceMotion,
                   ),
-                  child: child ?? const SizedBox(),
+                  child: MessageLayer(
+                    state: state,
+                    phone: true,
+                    child: child ?? const SizedBox(),
+                  ),
                 );
               },
             ),

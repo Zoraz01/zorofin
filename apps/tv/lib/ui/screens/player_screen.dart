@@ -260,9 +260,57 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
 
   /// Pauses when the TV switches to another app or input, if the viewer
   /// keeps that setting on (Apple `pauseInBackground`).
-  late final _lifecycle = AppLifecycleListener(onHide: _leftApp);
+  late final _lifecycle = AppLifecycleListener(
+    onHide: _leftApp,
+    onShow: () {
+      _visible = true;
+      _syncScreenAwake();
+    },
+  );
+  bool _visible = true;
+  bool _keepingAwake = false;
+
+  // Android video textures do not own the activity window. Only send state
+  // changes across the channel, never the periodic position updates.
+  void _syncScreenAwake() {
+    final value = _video?.value;
+    _setScreenAwake(
+      _visible &&
+          !_closing &&
+          !_reconnecting &&
+          _error == null &&
+          value != null &&
+          value.isPlaying &&
+          !value.hasError,
+    );
+  }
+
+  void _setScreenAwake(bool active) {
+    if (kIsWeb ||
+        DevicePlayback.isSamsungTv ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        _keepingAwake == active) {
+      return;
+    }
+    _keepingAwake = active;
+    unawaited(_updateWindow(active));
+  }
+
+  Future<void> _updateWindow(bool active) async {
+    try {
+      await const MethodChannel(
+        'org.zorofin.tv/platform',
+      ).invokeMethod<void>('setPlaybackActive', active);
+    } on MissingPluginException {
+      // Hosts without the Android window bridge handle their own display.
+    } on PlatformException {
+      // An activity being detached must not interrupt playback.
+    }
+  }
 
   void _leftApp() {
+    _visible = false;
+    _setScreenAwake(false);
     if (_prefs?.value.pauseInBackground == false || !_playing) return;
     _suspendForInterface();
     unawaited(_video?.pause());
@@ -296,6 +344,10 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
     widget.presentation?.minimize();
   }
 
+  final _previousFocus = FocusNode(debugLabel: 'player-previous');
+  final _nextFocus = FocusNode(debugLabel: 'player-next');
+  final _backFocus = FocusNode(debugLabel: 'player-rewind');
+  final _forwardFocus = FocusNode(debugLabel: 'player-forward');
   final _playFocus = FocusNode(debugLabel: 'player-play');
   final _miniPlayFocus = FocusNode(debugLabel: 'mini-play');
   final _miniExpandFocus = FocusNode(debugLabel: 'mini-expand');
@@ -688,6 +740,8 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
           reason: 'Lost the connection to the server',
         );
         _video?.removeListener(_onVideo);
+        _setScreenAwake(false);
+        if (!_mini && _panel == null) _hideControls();
         setState(() {
           _reconnecting = true;
           _phase = PlayerPhase.buffering;
@@ -875,6 +929,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
 
   void _fail(int generation, String message) {
     if (!mounted || generation != _generation) return;
+    _setScreenAwake(false);
     final detail = _video?.value.errorDescription;
     _problem(
       _streamReady ? PlaybackProblem.stopped : PlaybackProblem.startFailed,
@@ -889,6 +944,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
 
   /// Reports the stop for the current stream and releases it.
   Future<void> _teardown() async {
+    _setScreenAwake(false);
     _reporter?.cancel();
     final video = _video;
     if (video == null) return;
@@ -950,6 +1006,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
   void _onVideo() {
     final video = _video;
     if (video == null || !mounted) return;
+    _syncScreenAwake();
     final value = video.value;
     if (value.hasError) {
       // The open operation handles errors that arrive before play completes.
@@ -1197,15 +1254,15 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
 
   /// Shows the controls and restarts the hide timer. [stay] keeps them up,
   /// for example at the end of a title.
-  void _reveal({bool stay = false}) {
-    if (!mounted || _mini) return;
+  void _reveal({bool stay = false, FocusNode? target}) {
+    if (!mounted || _mini || _reconnecting) return;
     final wasHidden = !_controls;
     _hide?.cancel();
     if (wasHidden) setState(() => _controls = true);
     if (wasHidden) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_controls || _panel != null) return;
-        final origin = _panelOrigin;
+        final origin = target ?? _panelOrigin;
         _panelOrigin = null;
         (origin != null && origin.context != null && origin.canRequestFocus
                 ? origin
@@ -1472,6 +1529,51 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
     _reveal();
   }
 
+  bool _findingEpisode = false;
+  bool get _episodeControls =>
+      _item.isEpisode &&
+      _item.seriesId != null &&
+      _item.seasonId != null &&
+      _group == null;
+
+  Future<void> _jumpEpisode({required bool forward}) async {
+    if (_findingEpisode || !_episodeControls || !_streamReady || _closing) {
+      return;
+    }
+    final generation = _generation;
+    _findingEpisode = true;
+    MediaItem? target;
+    var message = forward ? 'No next episode' : 'No previous episode';
+    try {
+      target = await (forward
+          ? widget.catalog.episodeAfter(_item)
+          : widget.catalog.episodeBefore(_item));
+    } catch (_) {
+      message = 'Could not load episodes';
+    } finally {
+      _findingEpisode = false;
+    }
+    if (!mounted ||
+        generation != _generation ||
+        _closing ||
+        !_episodeControls ||
+        _panel != null ||
+        _upNext != null ||
+        _error != null ||
+        _mini ||
+        !_visible) {
+      return;
+    }
+    if (target == null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
+    _playFocus.requestFocus();
+    _chooseEpisode(target);
+  }
+
   void _chooseEpisode(MediaItem episode) {
     setState(() => _panel = null);
     final group = _group;
@@ -1564,15 +1666,33 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
       unawaited(_close());
       return KeyEventResult.handled;
     }
+    // Back and Stop remain usable while the server is away. A stale
+    // transport cannot seek or play and would cover the reconnect notice.
+    if (_reconnecting) return KeyEventResult.ignored;
     if (key == LogicalKeyboardKey.mediaPlayPause ||
         key == LogicalKeyboardKey.mediaPlay ||
         key == LogicalKeyboardKey.mediaPause) {
       _togglePlay();
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.mediaFastForward ||
-        key == LogicalKeyboardKey.mediaRewind) {
-      _skip(key == LogicalKeyboardKey.mediaRewind ? -_skipBack : _skipForward);
+    final previous = key == LogicalKeyboardKey.mediaTrackPrevious;
+    if (previous || key == LogicalKeyboardKey.mediaTrackNext) {
+      if (event is KeyDownEvent && !_mini && _scrub == null) {
+        if (_episodeControls) {
+          unawaited(_jumpEpisode(forward: !previous));
+        } else if (!_item.isEpisode) {
+          _skip(previous ? -_skipBack : _skipForward);
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    final backward =
+        key == LogicalKeyboardKey.mediaRewind ||
+        key == LogicalKeyboardKey.mediaSkipBackward;
+    if (backward ||
+        key == LogicalKeyboardKey.mediaFastForward ||
+        key == LogicalKeyboardKey.mediaSkipForward) {
+      _skip(backward ? -_skipBack : _skipForward);
       return KeyEventResult.handled;
     }
     if (_mini) {
@@ -1590,6 +1710,31 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
         }
       }
       return KeyEventResult.ignored;
+    }
+    final left = key == LogicalKeyboardKey.arrowLeft;
+    if ((left || key == LogicalKeyboardKey.arrowRight) &&
+        (!_item.isLive || _canTimeShift) &&
+        _scrub == null &&
+        _phase != PlayerPhase.preparing) {
+      // Keep horizontal navigation within the row. Directional traversal can
+      // otherwise pick the full-screen surface or a timeline control.
+      if (!_controls && _phase != PlayerPhase.ended) {
+        _reveal(target: left ? _backFocus : _forwardFocus);
+        return KeyEventResult.handled;
+      }
+      final row = [
+        if (_episodeControls) _previousFocus,
+        if (_phase != PlayerPhase.ended) _backFocus,
+        _playFocus,
+        if (_phase != PlayerPhase.ended) _forwardFocus,
+        if (_episodeControls) _nextFocus,
+      ];
+      final index = row.indexWhere((node) => node.hasFocus);
+      if (index >= 0) {
+        _reveal();
+        row[(index + (left ? -1 : 1)).clamp(0, row.length - 1)].requestFocus();
+        return KeyEventResult.handled;
+      }
     }
     if (!_controls) {
       final select = selectKeys.keys.any(
@@ -1636,6 +1781,10 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
     _guideTimer?.cancel();
     _generation++;
     if (!_closing) unawaited(_teardown());
+    _previousFocus.dispose();
+    _nextFocus.dispose();
+    _backFocus.dispose();
+    _forwardFocus.dispose();
     _playFocus.dispose();
     _miniPlayFocus.dispose();
     _miniExpandFocus.dispose();
@@ -1945,6 +2094,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
     final video = _video;
     final streams = _plan?.streams ?? const <MediaStream>[];
     final upNext = _upNext;
+    final showControls = _controls && !_reconnecting && _error == null;
     final introEnd =
         _group == null && _error == null && _panel == null && _streamReady
         ? introEndAt(_intros, _position, _duration)
@@ -2026,15 +2176,11 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
                     ),
                   ),
                 ExcludeFocus(
-                  excluding:
-                      !_controls ||
-                      _panel != null ||
-                      _error != null ||
-                      upNext != null,
+                  excluding: !showControls || _panel != null || upNext != null,
                   child: IgnorePointer(
-                    ignoring: !_controls,
+                    ignoring: !showControls,
                     child: AnimatedOpacity(
-                      opacity: _controls && _error == null ? 1 : 0,
+                      opacity: showControls ? 1 : 0,
                       duration: const Duration(milliseconds: 180),
                       child: PlayerControls(
                         title: _title,
@@ -2062,6 +2208,14 @@ class _PlayerScreenState extends State<PlayerScreen> implements GroupPlayer {
                         marks: [for (final c in _extras.chapters) c.start],
                         preview: _item.isLive ? null : _scrubPreview,
                         playFocus: _playFocus,
+                        previousFocus: _previousFocus,
+                        nextFocus: _nextFocus,
+                        onEpisode: _episodeControls
+                            ? (forward) =>
+                                  unawaited(_jumpEpisode(forward: forward))
+                            : null,
+                        backFocus: _backFocus,
+                        forwardFocus: _forwardFocus,
                         onClose: () => unawaited(_close()),
                         onMinimize: widget.presentation == null
                             ? null

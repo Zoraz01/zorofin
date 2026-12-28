@@ -48,6 +48,7 @@ class SearchResultRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Focusable(
+        centerInRow: true,
         semanticLabel:
             '${item.name}, ${item.type == 'Series' ? 'TV show' : 'Movie'}',
         onPressed: onOpen,

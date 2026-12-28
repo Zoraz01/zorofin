@@ -56,7 +56,7 @@ class AdaptiveQuality {
         _stalls.add(now);
         _counted = true;
       }
-      if (now >= _cooldown && (_stall >= 6 || _stalls.length >= 2)) {
+      if (now >= _cooldown && (_stall >= 9 || _stalls.length >= 3)) {
         final source = sourceBitrate != null && sourceBitrate > 0
             ? sourceBitrate
             : bitrate;

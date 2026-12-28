@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/catalog.dart';
+import 'extras_state.dart';
 import 'core/home_recommendations.dart';
 import 'core/home_shelf_snapshot.dart';
 import 'core/errors.dart';
@@ -29,6 +30,7 @@ class AppState extends ChangeNotifier {
       recommendations = HomeRecommendations(_store.prefs);
 
   final SessionStore _store;
+  final messageSource = ValueNotifier<ExtrasState?>(null);
   final ClientIdentity identity;
   final Preferences preferences;
   final HomeRecommendations recommendations;

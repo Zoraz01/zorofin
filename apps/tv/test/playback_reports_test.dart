@@ -67,7 +67,7 @@ void main() {
     expect(body['itemId'], 'e1');
     expect(body['title'], 'Big Show: Pilot');
     expect(body['platform'], 'Android TV');
-    expect(body['appVersion'], '1.5.0');
+    expect(body['appVersion'], '1.6.0');
     expect(body['device'], 'Den TV');
     expect(body['method'], 'transcode');
     expect((body['reason'] as String).length, 300);

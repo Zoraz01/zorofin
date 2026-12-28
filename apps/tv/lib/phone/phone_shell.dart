@@ -54,6 +54,9 @@ class _PhoneShellState extends State<PhoneShell> {
   void initState() {
     super.initState();
     _extras.start();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.state.messageSource.value = _extras;
+    });
     _extras.addListener(_extrasChanged);
     final client = widget.catalog.client;
     if (!widget.catalog.isPreview && client != null) {
@@ -70,6 +73,10 @@ class _PhoneShellState extends State<PhoneShell> {
     _together.removeListener(_togetherChanged);
     _together.dispose();
     _extras.removeListener(_extrasChanged);
+    final source = widget.state.messageSource;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (source.value == _extras) source.value = null;
+    });
     _extras.dispose();
     super.dispose();
   }

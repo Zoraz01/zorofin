@@ -28,6 +28,11 @@ class PlayerControls extends StatelessWidget {
     required this.position,
     required this.duration,
     required this.playFocus,
+    this.previousFocus,
+    this.nextFocus,
+    this.onEpisode,
+    this.backFocus,
+    this.forwardFocus,
     required this.onClose,
     required this.onTogglePlay,
     required this.onSkip,
@@ -82,6 +87,11 @@ class PlayerControls extends StatelessWidget {
   final VoidCallback? onGoLive;
   final VoidCallback? onMinimize;
   final FocusNode playFocus;
+  final FocusNode? previousFocus;
+  final FocusNode? nextFocus;
+  final ValueChanged<bool>? onEpisode;
+  final FocusNode? backFocus;
+  final FocusNode? forwardFocus;
   final VoidCallback onClose;
   final VoidCallback onTogglePlay;
   final ValueChanged<int> onSkip;
@@ -128,8 +138,21 @@ class PlayerControls extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (!isLive)
+                if (onEpisode != null) ...[
                   PlayerIconButton(
+                    icon: Icons.skip_previous_rounded,
+                    label: 'Previous episode',
+                    enabled: _ready,
+                    size: 30,
+                    focusNode: previousFocus,
+                    onFocus: onInteract,
+                    onPressed: () => onEpisode!(false),
+                  ),
+                  const SizedBox(width: 24),
+                ],
+                if (!isLive || canSeek)
+                  PlayerIconButton(
+                    focusNode: backFocus,
                     icon: _skipIcon(skipBack, forward: false),
                     label: 'Back $skipBack seconds',
                     size: 30,
@@ -155,8 +178,9 @@ class PlayerControls extends StatelessWidget {
                   onPressed: onTogglePlay,
                 ),
                 const SizedBox(width: 36),
-                if (!isLive)
+                if (!isLive || canSeek)
                   PlayerIconButton(
+                    focusNode: forwardFocus,
                     icon: _skipIcon(skipForward, forward: true),
                     label: 'Forward $skipForward seconds',
                     size: 30,
@@ -164,6 +188,18 @@ class PlayerControls extends StatelessWidget {
                     onFocus: onInteract,
                     onPressed: () => onSkip(skipForward),
                   ),
+                if (onEpisode != null) ...[
+                  const SizedBox(width: 24),
+                  PlayerIconButton(
+                    icon: Icons.skip_next_rounded,
+                    label: 'Next episode',
+                    enabled: _ready,
+                    size: 30,
+                    focusNode: nextFocus,
+                    onFocus: onInteract,
+                    onPressed: () => onEpisode!(true),
+                  ),
+                ],
               ],
             ),
           ),

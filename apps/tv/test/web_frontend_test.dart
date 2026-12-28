@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -38,6 +39,138 @@ Future<void> login(WebFrontend app) async {
 }
 
 void main() {
+  final fixture = Platform.environment['ZOROFIN_REWIND_REHEARSAL'];
+  if (fixture != null) {
+    test(
+      'LG bridge passes the January invitation and full Companion story',
+      () async {
+        final snapshot = jsonDecode(File(fixture).readAsStringSync()) as Map;
+        final app = WebFrontend(
+          transport: () => MockClient((r) async {
+            final path = r.url.path;
+            if (path.endsWith('/Public')) return json({'Id': 'server'});
+            if (path.endsWith('/AuthenticateByName')) {
+              return json({'AccessToken': 'token', 'User': viewer});
+            }
+            if (path.endsWith('/Capabilities')) {
+              return json({
+                'schemaVersion': 1,
+                'features': {
+                  'rewind': {'version': 1, 'enabled': true},
+                },
+              });
+            }
+            if (path.endsWith('/rewind/state')) {
+              return json(snapshot[r.method == 'POST' ? 'claim' : 'state']);
+            }
+            if (path.endsWith('/rewind/screens')) {
+              return json(snapshot['screens']);
+            }
+            return json({}, 404);
+          }),
+        );
+        addTearDown(app.reset);
+        await login(app);
+        expect((await app.call('features', {}) as Map)['rewind'], true);
+        expect((await app.call('rewindState', {}) as Map)['invite'], true);
+        expect(
+          await app.call('rewindAction', {'year': 2026, 'action': 'claim'}),
+          true,
+        );
+        final pages = await app.call('rewindScreens', {'year': 2026}) as List;
+        expect(pages, isNotEmpty);
+        expect(pages.length, snapshot['screens']['screens'].length);
+      },
+    );
+  }
+
+  test(
+    'LG Rewind requires capability, validates screens and drops stale results',
+    () async {
+      var enabled = false;
+      final pending = Completer<http.Response>();
+      final started = Completer<void>();
+      final app = WebFrontend(
+        transport: () => MockClient((r) async {
+          final path = r.url.path;
+          if (path.endsWith('/Public')) return json({'Id': 'server'});
+          if (path.endsWith('/AuthenticateByName')) {
+            return json({'AccessToken': 'token', 'User': viewer});
+          }
+          if (path.endsWith('/Capabilities')) {
+            return json({
+              'schemaVersion': 1,
+              'features': {
+                if (enabled) 'rewind': {'version': 1, 'enabled': true},
+              },
+            });
+          }
+          if (path.endsWith('/rewind/state')) {
+            if (r.method == 'POST') {
+              expect(jsonDecode(r.body), {'year': 2026, 'action': 'claim'});
+              return json({'claimed': true});
+            }
+            return json({
+              'year': 2026,
+              'years': [2026],
+              'available': true,
+              'invite': true,
+            });
+          }
+          if (path.endsWith('/rewind/screens')) {
+            expect(r.url.queryParameters['year'], '2026');
+            if (started.isCompleted) return pending.future;
+            started.complete();
+            return json({
+              'year': 2026,
+              'screens': [
+                {'id': 'bad', 'kind': 'future'},
+                {
+                  'id': 'top',
+                  'kind': 'top',
+                  'items': [
+                    {'name': 'Movie', 'itemId': '../Users'},
+                  ],
+                },
+              ],
+            });
+          }
+          return json({});
+        }),
+      );
+      await login(app);
+      expect((await app.call('features', {}) as Map)['rewind'], false);
+      await expectLater(
+        app.call('rewindState', {}),
+        throwsA(isA<ClientError>()),
+      );
+      enabled = true;
+      expect(
+        (await app.call('features', {'refresh': true}) as Map)['rewind'],
+        true,
+      );
+      expect((await app.call('rewindState', {}) as Map)['invite'], true);
+      expect(
+        await app.call('rewindAction', {'year': 2026, 'action': 'claim'}),
+        true,
+      );
+      final pages = await app.call('rewindScreens', {'year': 2026}) as List;
+      expect(pages.single['items'].single['id'], isNull);
+      final late = app.call('rewindScreens', {'year': 2026});
+      await Future<void>.delayed(Duration.zero);
+      app.reset();
+      pending.complete(
+        json({
+          'year': 2026,
+          'screens': [
+            {'id': 'top', 'kind': 'top'},
+          ],
+        }),
+      );
+      await expectLater(late, throwsA(isA<ClientError>()));
+    },
+  );
+
   test('Home contract changes discard a pending plugin response', () async {
     var version = 2;
     final started = Completer<void>(), pending = Completer<http.Response>();
@@ -273,7 +406,10 @@ void main() {
         6,
       ]);
       expect(requests.single.url.host, 'one.test');
-      expect(requests.single.url.path, contains('/Items/item1/Images/Backdrop'));
+      expect(
+        requests.single.url.path,
+        contains('/Items/item1/Images/Backdrop'),
+      );
       expect(requests.single.url.toString(), isNot(contains('one-token')));
       expect(requests.single.headers['Authorization'], contains('one-token'));
       // Only picture kinds are accepted, and unknown accounts get nothing.
@@ -534,13 +670,31 @@ void main() {
     );
   });
   test(
-    'Home bridge keeps the cross-season first suggestion ahead of old resumes',
+    'Home uses viewer history to put the next episode ahead of 20 older resumes',
     () async {
+      final history = <Uri>[];
       final app = WebFrontend(
         transport: () => MockClient((r) async {
           if (r.url.path.endsWith('/Public')) return json({'Id': 'server'});
           if (r.url.path.endsWith('/AuthenticateByName')) {
             return json({'AccessToken': 'token', 'User': viewer});
+          }
+          if (r.url.queryParameters['sortBy'] == 'DatePlayed') {
+            history.add(r.url);
+            return json({
+              'Items': [
+                {
+                  'Id': 'finale',
+                  'Name': 'Finale',
+                  'Type': 'Episode',
+                  'SeriesId': 'show',
+                  'UserData': {
+                    'Played': true,
+                    'LastPlayedDate': '2026-12-23T12:00:00.1234567Z',
+                  },
+                },
+              ],
+            });
           }
           if (r.url.path.endsWith('/Resume')) {
             return json({
@@ -550,7 +704,10 @@ void main() {
                     'Id': 'old-$i',
                     'Name': 'Old $i',
                     'Type': 'Movie',
-                    'UserData': {'PlaybackPositionTicks': 100},
+                    'UserData': {
+                      'PlaybackPositionTicks': 100,
+                      'LastPlayedDate': '2026-12-19T12:00:00Z',
+                    },
                   },
               ],
             });
@@ -579,12 +736,16 @@ void main() {
       expect(rows, hasLength(1));
       expect(rows.first['title'], 'Continue Watching');
       final items = rows.first['items'] as List;
+      expect(history.single.path, '/jellyfin/Items');
+      expect(history.single.queryParameters['userId'], 'viewer1');
+      expect(history.single.queryParameters['isPlayed'], 'true');
+      expect(history.single.queryParameters['enableImages'], 'false');
       expect(items.map((i) => i['id']), [
         'premiere',
         for (var i = 0; i < 20; i++) 'old-$i',
       ]);
       expect(items.first['resumeTicks'], 0);
-      expect(items[1]['resumeTicks'], 100);
+      expect(items.last['resumeTicks'], 100);
     },
   );
 
@@ -600,7 +761,7 @@ void main() {
             return json({'AccessToken': 'token', 'User': viewer});
           }
           paths.add(r.url);
-          if (paths.length == 5) started.complete();
+          if (paths.length == 6) started.complete();
           await release.future;
           if (r.url.queryParameters['includeItemTypes'] == 'Series') {
             return json({}, 503);

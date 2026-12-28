@@ -132,7 +132,7 @@ class _TeamsScreenState extends State<TeamsScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Follow teams to personalize upcoming sports. Everything else on Home is selected automatically.',
+          'Home shows a game when one of your teams is on now or about to start. Everything else on Home is selected automatically.',
           style: settingsFont(context, 22, color: Zoro.muted),
         ),
         const SizedBox(height: 16),

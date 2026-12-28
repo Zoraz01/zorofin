@@ -6,12 +6,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zorofin_tv/app_state.dart';
+import 'package:zorofin_tv/core/errors.dart';
 import 'package:zorofin_tv/core/jellyfin_client.dart';
 import 'package:zorofin_tv/core/models.dart';
 import 'package:zorofin_tv/core/requests.dart';
 import 'package:zorofin_tv/core/server_address.dart';
 import 'package:zorofin_tv/core/session_store.dart';
 import 'package:zorofin_tv/main.dart';
+import 'package:zorofin_tv/ui/screens/requests_screen.dart';
 
 const identity = ClientIdentity(deviceId: 'dev-1', deviceName: 'Test TV');
 
@@ -208,9 +210,134 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('Browse request categories'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Coming soon'));
+    await tester.tap(find.text('Coming soon on TV'));
     await tester.pumpAndSettle();
-    expect(find.text('Coming soon'), findsOneWidget);
+    expect(find.text('Coming soon on TV'), findsOneWidget);
     expect(find.text('Wild Blue'), findsWidgets);
+
+    // Genre, studio and network tiles open a sorted browse page.
+    await tester.tap(find.text('Discover'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Tideline Studios'),
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byType(RequestsScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Studios'), findsOneWidget);
+    await tester.tap(find.text('Tideline Studios'));
+    await tester.pumpAndSettle();
+    expect(find.text('STUDIO · MOVIES'), findsOneWidget);
+    expect(find.text('Top rated'), findsOneWidget);
+    expect(find.text('Hide available'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Back to Discover'));
+    await tester.pumpAndSettle();
+    expect(find.text('STUDIO · MOVIES'), findsNothing);
+  });
+
+  group('browse', () {
+    test('tiles keep valid, unique entries in order', () {
+      final tiles = RequestBrowseTiles.fromJson({
+        'movieGenres': [
+          {'id': 28, 'name': 'Action', 'backdropPath': '/a.jpg'},
+          {'id': 28, 'name': 'Action again'},
+          {'id': 0, 'name': 'Zero'},
+          {'id': 12, 'name': '  '},
+          'junk',
+          {'id': 35, 'name': 'Comedy'},
+        ],
+        'studios': [
+          {'id': 2, 'name': 'Disney', 'logoPath': '/d.png'},
+        ],
+        'networks': 'not a list',
+      });
+      expect(tiles.movieGenres.map((g) => g.name), ['Action', 'Comedy']);
+      expect(tiles.movieGenres.first.backdropPath, '/a.jpg');
+      expect(tiles.tvGenres, isEmpty);
+      expect(tiles.studios.single.logoPath, '/d.png');
+      expect(tiles.networks, isEmpty);
+    });
+
+    test('targets only pair studios with movies and networks with TV', () {
+      const studio = RequestCompanyTile(2, 'Disney');
+      final target = RequestBrowseTarget.studio(studio);
+      expect(target.kicker, 'Studio · Movies');
+      expect(target.query, {'sort': 'popular', 'studio': '2'});
+      expect(target.sorted(RequestBrowseSort.top).query['sort'], 'top');
+      expect(target.isValid, isTrue);
+      expect(
+        const RequestBrowseTarget(
+          kind: RequestKind.tv,
+          filter: RequestBrowseFilter.studio,
+          id: 2,
+          name: 'Disney',
+        ).isValid,
+        isFalse,
+      );
+      expect(
+        RequestBrowseTarget.network(const RequestCompanyTile(213, 'N')).kind,
+        RequestKind.tv,
+      );
+    });
+
+    test('catalog pages read the plugin route and fill in the kind', () async {
+      final seen = <Uri>[];
+      final client = JellyfinClient(
+        server: server,
+        identity: identity,
+        session: session,
+        httpClient: MockClient((r) async {
+          seen.add(r.url);
+          return http.Response(
+            jsonEncode({
+              'results': [
+                {'id': 5, 'name': 'Show'},
+              ],
+              'totalPages': 3,
+            }),
+            200,
+          );
+        }),
+      );
+      final page = await client.requestCatalog(
+        RequestBrowseTarget.network(const RequestCompanyTile(213, 'Netflix')),
+        page: 2,
+      );
+      expect(seen.single.path, '/jf/Zorofin/Requests/catalog/tv');
+      expect(seen.single.queryParameters, {
+        'sort': 'popular',
+        'network': '213',
+        'page': '2',
+      });
+      expect(page.results.single.kind, RequestKind.tv);
+      expect(page.totalPages, 3);
+      await expectLater(
+        client.requestCatalog(
+          RequestBrowseTarget.genre(
+            const RequestGenreTile(1, 'Action'),
+            RequestKind.movie,
+          ),
+          page: 501,
+        ),
+        throwsA(isA<ClientError>()),
+      );
+    });
+
+    test('artwork for tiles comes only from TMDB', () {
+      expect(
+        RequestArtwork.backdrop('/b.jpg').toString(),
+        'https://image.tmdb.org/t/p/w780/b.jpg',
+      );
+      expect(
+        RequestArtwork.logo('/l.png').toString(),
+        'https://image.tmdb.org/t/p/w500_filter(duotone,ffffff,bababa)/l.png',
+      );
+      expect(RequestArtwork.logo('../l.png'), isNull);
+    });
   });
 }

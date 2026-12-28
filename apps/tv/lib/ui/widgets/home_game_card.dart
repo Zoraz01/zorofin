@@ -133,6 +133,7 @@ class _HomeGameCardState extends State<HomeGameCard> {
     final status = widget.status;
     final small = widget.small;
     return Focusable(
+      centerInRow: true,
       onPressed: widget.onPressed,
       semanticLabel: images == null
           ? '$title, ${widget.caption ?? status}'

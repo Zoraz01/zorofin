@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/catalog.dart';
 import '../core/models.dart';
 import '../core/requests.dart';
 import '../core/server_extras.dart';
 import '../extras_state.dart';
+import '../ui/screens/rewind_screen.dart';
 import '../ui/theme.dart';
 import 'phone_scope.dart';
 import 'phone_theme.dart';
@@ -163,7 +165,11 @@ class _PhoneInboxState extends State<PhoneInbox> {
     trailing: unread ? Icon(Icons.circle, size: 10, color: Zoro.jade) : null,
     onTap: () {
       setState(() => _sessionReplyKeys.add(reply.notificationKey));
-      unawaited(_extras.markReplyRead(reply));
+      unawaited(
+        reply.ticketId == null
+            ? _extras.markReplyRead(reply)
+            : _extras.openBanner(reply),
+      );
     },
   );
 
@@ -484,6 +490,27 @@ class _PhoneSupportScreenState extends State<PhoneSupportScreen> {
           _ => _form(),
         };
       },
+    ),
+  );
+}
+
+/// Touch-sized buttons for the Rewind story and its Home card.
+Widget phoneRewindButton(String label, VoidCallback onPressed, bool primary) =>
+    PillButton(label: label, primary: primary, onPressed: onPressed);
+
+/// The viewer's newest Rewind, full screen (same story as the TV and web).
+void openPhoneRewind(PhoneScope scope, JellyfinCatalog catalog) {
+  final year = scope.extras.rewind.year;
+  if (year == null) return;
+  unawaited(
+    scope.push(
+      RewindStoryScreen(
+        catalog: catalog,
+        extras: scope.extras,
+        year: year,
+        phone: true,
+        button: phoneRewindButton,
+      ),
     ),
   );
 }

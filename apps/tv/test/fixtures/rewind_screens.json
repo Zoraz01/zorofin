@@ -1,0 +1,303 @@
+{
+ "year": 2026,
+ "preview": false,
+ "screens": [
+  {
+   "id": "intro",
+   "section": "overview",
+   "kind": "intro",
+   "kicker": "Your year on Zorofin",
+   "big": "2026",
+   "lead": "Rewind",
+   "items": [
+    {
+     "itemId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+     "name": "Severance",
+     "kind": "show",
+     "hours": "31.4"
+    },
+    {
+     "itemId": "bebebebebebebebebebebebebebebebe",
+     "name": "The Bear",
+     "kind": "show",
+     "hours": "18.2"
+    },
+    {
+     "itemId": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+     "name": "Dune: Part Two",
+     "kind": "movie",
+     "hours": "8.1"
+    },
+    {
+     "itemId": null,
+     "name": "The Long Season",
+     "kind": "show",
+     "hours": "7.4"
+    },
+    {
+     "itemId": null,
+     "name": "Northbound",
+     "kind": "movie",
+     "hours": "5.2"
+    }
+   ]
+  },
+  {
+   "id": "hours",
+   "section": "overview",
+   "kind": "stat",
+   "kicker": "This year you watched",
+   "big": "183",
+   "unit": "hours",
+   "sub": "That’s 7 full days of movies and shows, spread over 96 days, plus 23.5 hours of live TV."
+  },
+  {
+   "id": "titles",
+   "section": "overview",
+   "kind": "stat",
+   "kicker": "You pressed play on",
+   "big": "48",
+   "lead": "different movies and shows",
+   "sub": "27 shows and 21 movies. A whole series counts once."
+  },
+  {
+   "id": "favorite",
+   "section": "overview",
+   "kind": "hero",
+   "kicker": "Your most-watched show",
+   "lead": "Severance",
+   "value": "31.4 hours",
+   "sub": "That’s 1.7× your next favorite.",
+   "items": [
+    {
+     "itemId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+     "name": "Severance",
+     "kind": "show",
+     "hours": "31.4"
+    }
+   ]
+  },
+  {
+   "id": "top",
+   "section": "overview",
+   "kind": "top",
+   "kicker": "Your top 5",
+   "lead": "The ones you kept coming back to.",
+   "items": [
+    {
+     "itemId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+     "name": "Severance",
+     "kind": "show",
+     "hours": "31.4"
+    },
+    {
+     "itemId": "bebebebebebebebebebebebebebebebe",
+     "name": "The Bear",
+     "kind": "show",
+     "hours": "18.2"
+    },
+    {
+     "itemId": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+     "name": "Dune: Part Two",
+     "kind": "movie",
+     "hours": "8.1"
+    },
+    {
+     "itemId": null,
+     "name": "The Long Season",
+     "kind": "show",
+     "hours": "7.4"
+    },
+    {
+     "itemId": null,
+     "name": "Northbound",
+     "kind": "movie",
+     "hours": "5.2"
+    }
+   ]
+  },
+  {
+   "id": "month",
+   "section": "overview",
+   "kind": "months",
+   "kicker": "Your biggest month",
+   "lead": "November was all yours.",
+   "value": "58.4 hours",
+   "sub": "that month alone.",
+   "bars": [
+    {
+     "label": "J",
+     "name": "July",
+     "hours": "9.5",
+     "share": 0.163,
+     "peak": false
+    },
+    {
+     "label": "A",
+     "name": "August",
+     "hours": "21",
+     "share": 0.36,
+     "peak": false
+    },
+    {
+     "label": "S",
+     "name": "September",
+     "hours": "34.2",
+     "share": 0.586,
+     "peak": false
+    },
+    {
+     "label": "O",
+     "name": "October",
+     "hours": "41.8",
+     "share": 0.716,
+     "peak": false
+    },
+    {
+     "label": "N",
+     "name": "November",
+     "hours": "58.4",
+     "share": 1,
+     "peak": true
+    },
+    {
+     "label": "D",
+     "name": "December",
+     "hours": "18.1",
+     "share": 0.31,
+     "peak": false
+    }
+   ]
+  },
+  {
+   "id": "genres",
+   "section": "overview",
+   "kind": "genres",
+   "kicker": "Your taste",
+   "lead": "Mostly Drama.",
+   "sub": "With a side of Comedy.",
+   "genres": [
+    {
+     "name": "Drama",
+     "share": 0.41,
+     "percent": 41
+    },
+    {
+     "name": "Comedy",
+     "share": 0.22,
+     "percent": 22
+    },
+    {
+     "name": "Science Fiction",
+     "share": 0.14,
+     "percent": 14
+    },
+    {
+     "name": "Thriller",
+     "share": 0.09,
+     "percent": 9
+    },
+    {
+     "name": "Animation",
+     "share": 0.06,
+     "percent": 6
+    },
+    {
+     "name": "Other",
+     "share": 0.08,
+     "percent": 8
+    }
+   ]
+  },
+  {
+   "id": "persona",
+   "section": "overview",
+   "kind": "badge",
+   "icon": "night",
+   "kicker": "Your 2026 viewer type",
+   "lead": "Night Owl",
+   "sub": "Most of your watching started after 10 PM."
+  },
+  {
+   "id": "requests",
+   "section": "overview",
+   "kind": "stat",
+   "kicker": "You asked for",
+   "big": "17",
+   "lead": "new movies and shows",
+   "sub": "Approved requests you sent this year. The whole server gets to watch them."
+  },
+  {
+   "id": "award-rewatch",
+   "section": "awards",
+   "kind": "badge",
+   "icon": "rewatch",
+   "kicker": "You earned an award",
+   "lead": "Comfort Watch Champion",
+   "value": "6 movies revisited",
+   "sub": "Knows the lines. Watches it anyway.",
+   "tag": null
+  },
+  {
+   "id": "rank",
+   "section": "awards",
+   "kind": "stat",
+   "kicker": "On this server you ranked",
+   "big": "#3",
+   "accent": true,
+   "lead": "of 16 viewers",
+   "sub": "Ranked on days watched, variety and hours. Only you can see your rank."
+  },
+  {
+   "id": "summary",
+   "section": "data",
+   "kind": "summary",
+   "items": [
+    {
+     "itemId": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+     "name": "Severance",
+     "kind": "show",
+     "hours": "31.4"
+    },
+    {
+     "itemId": "bebebebebebebebebebebebebebebebe",
+     "name": "The Bear",
+     "kind": "show",
+     "hours": "18.2"
+    },
+    {
+     "itemId": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+     "name": "Dune: Part Two",
+     "kind": "movie",
+     "hours": "8.1"
+    },
+    {
+     "itemId": null,
+     "name": "The Long Season",
+     "kind": "show",
+     "hours": "7.4"
+    },
+    {
+     "itemId": null,
+     "name": "Northbound",
+     "kind": "movie",
+     "hours": "5.2"
+    }
+   ],
+   "facts": [
+    {
+     "label": "Hours",
+     "value": "183"
+    },
+    {
+     "label": "Titles",
+     "value": "48"
+    },
+    {
+     "label": "Award",
+     "value": "Comfort Watch Champion"
+    }
+   ]
+  }
+ ]
+}

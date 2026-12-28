@@ -2,6 +2,40 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zorofin_tv/core/adaptive_quality.dart';
 
 void main() {
+  // One-second samples after the first ten seconds of startup grace.
+  List<int> reductions(AdaptiveQuality policy, Set<int> buffering) {
+    final times = <int>[];
+    for (var t = 0; t <= 90; t++) {
+      final next = policy.sample(
+        now: t.toDouble(),
+        position: 10,
+        bitrate: 40000000,
+        enabled: true,
+        ready: true,
+        paused: false,
+        seeking: false,
+        buffering: buffering.contains(t),
+      );
+      if (next != null) times.add(t);
+    }
+    return times;
+  }
+
+  test('Auto tolerates eight seconds and two stalls before recovery', () {
+    final stalls = {11, 12, 13, 14, 15, 16, 17, 18, 25, 26};
+    expect(reductions(AdaptiveQuality(40000000), stalls), isEmpty);
+    expect(reductions(AdaptiveQuality(40000000), {...stalls, 19}), [19]);
+  });
+
+  test('Auto needs three separate two-second stalls in a rolling minute', () {
+    final stalls = {11, 12, 20, 21, 25, 30, 31};
+    expect(reductions(AdaptiveQuality(40000000), stalls), [31]);
+    expect(
+      reductions(AdaptiveQuality(40000000), {11, 12, 20, 21, 73, 74}),
+      isEmpty,
+    );
+  });
+
   test(
     'sustained buffering lowers below the actual source rate, then cools down',
     () {

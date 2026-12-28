@@ -73,6 +73,34 @@ void main() {
     await _close(tester);
   });
 
+  testWidgets('phone Requests browses a network page with sorting', (
+    tester,
+  ) async {
+    _use(tester, _phone);
+    await _openPreview(tester);
+    await tester.tap(find.bySemanticsLabel('Requests').last);
+    await _settle(tester);
+    await tester.scrollUntilVisible(
+      find.text('Wild Blue Network'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await _settle(tester);
+    await tester.tap(find.text('Wild Blue Network'));
+    await _settle(tester);
+    expect(find.text('NETWORK · TV SHOWS'), findsOneWidget);
+    expect(find.text('Top rated'), findsOneWidget);
+    expect(find.text('Hide available'), findsOneWidget);
+    await tester.tap(find.text('Newest'));
+    await _settle(tester);
+    expect(find.text('NETWORK · TV SHOWS'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back to Discover'));
+    await _settle(tester);
+    expect(find.text('NETWORK · TV SHOWS'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
   testWidgets('dock switches sections and Profile lists settings', (
     tester,
   ) async {

@@ -153,7 +153,7 @@ class _RequestDetailsScreenState extends State<RequestDetailsScreen> {
   String get _statusLabel {
     final title = _title;
     if (_unconfirmed) return 'Confirmation pending';
-    if (_activity?.statusLabel == 'Available') return 'Ready to watch';
+    if (_activity?.isAvailableIn(title) == true) return 'Ready to watch';
     if (_download != null) return _download!;
     if (_activity != null) return _activity!.statusLabel;
     if (_receiptStatus == 1) return 'Awaiting approval';
@@ -232,7 +232,7 @@ class _RequestDetailsScreenState extends State<RequestDetailsScreen> {
         personal = page.requests
             .where((r) => r.tmdbId == widget.titleId && r.kind == widget.kind)
             .firstOrNull;
-        if (personal != null) {
+        if (personal != null && !personal.isAvailableIn(fresh)) {
           final download = (await client.requestQueue()).download(personal);
           queueLabel = download?.label;
           queueProgress = download?.progress;

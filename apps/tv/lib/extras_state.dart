@@ -5,12 +5,15 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/catalog.dart';
+import 'core/display_messages.dart';
 import 'core/notification_reads.dart';
 import 'core/errors.dart';
 import 'core/plugin_extras.dart';
 import 'core/requests.dart';
+import 'core/rewind.dart';
 import 'core/server_extras.dart';
 import 'core/session_store.dart';
+import 'core/sync_play.dart';
 import 'core/viewer_settings.dart';
 
 /// Requests can be left out of a build (`--dart-define=ZOROFIN_REQUESTS=false`)
@@ -170,6 +173,7 @@ class ExtrasState extends ChangeNotifier {
     required this.catalog,
     required SharedPreferences storage,
     this.loopInterval = const Duration(seconds: 30),
+    this.connect = connectSyncPlay,
   }) : _storage = storage {
     final session = catalog.client?.session;
     if (session != null) {
@@ -185,14 +189,99 @@ class ExtrasState extends ChangeNotifier {
   final Catalog catalog;
   final SharedPreferences _storage;
   final Duration loopInterval;
+  final SyncPlayConnector connect;
   NotificationHistoryStore? _history;
-  Timer? _timer;
+  Timer? _timer, _signal;
+  DisplayConnection? _socket;
+  final _baseline = ReplyBaseline();
+  final banners = <SupportReply>[];
+  String? expandedText;
+  bool _showingRewind = false;
+  bool get showingRewind => _showingRewind;
+  set showingRewind(bool value) {
+    if (value == _showingRewind) return;
+    _showingRewind = value;
+    _changed();
+  }
+
+  int _serial = 0;
+  void dismissBanner() {
+    if (banners.isNotEmpty) banners.removeAt(0);
+    expandedText = null;
+    _changed();
+  }
+
+  Future<void> openBanner(SupportReply reply) async {
+    banners.removeWhere(
+      (item) => item.notificationKey == reply.notificationKey,
+    );
+    banners.insert(0, reply);
+    expandedText = reply.message;
+    _changed();
+    if (!reply.id.startsWith('session-')) await markReplyRead(reply);
+    if (_disposed ||
+        reply.ticketId == null ||
+        banners.firstOrNull != reply ||
+        expandedText == null) {
+      return;
+    }
+    try {
+      final thread = await catalog.client?.supportThread(reply.ticketId!);
+      if (!_disposed &&
+          banners.firstOrNull == reply &&
+          expandedText != null &&
+          thread != null &&
+          thread.isNotEmpty) {
+        expandedText = thread;
+        _changed();
+      }
+    } catch (_) {}
+  }
+
+  void _incoming(DisplayMessage? notice) {
+    if (_disposed || _timer == null) return;
+    if (notice == null ||
+        (notice.support && (features.notifications || !featuresChecked))) {
+      _signal ??= Timer(const Duration(milliseconds: 200), () {
+        _signal = null;
+        if (loadingReplies) {
+          _incoming(null);
+          return;
+        }
+        if (features.notifications) unawaited(_refreshReplies(force: true));
+      });
+    } else {
+      banners.add(
+        SupportReply(
+          id: 'session-${_serial++}',
+          status: '',
+          issueType: notice.header,
+          message: notice.text,
+          updatedAt: '',
+        ),
+      );
+      _changed();
+    }
+  }
+
+  void suspend() {
+    _socket?.dispose();
+    _socket = null;
+    _signal?.cancel();
+    _signal = null;
+    _timer?.cancel();
+    _timer = null;
+  }
+
   bool _disposed = false;
 
   ServerFeatures features = const ServerFeatures();
 
   /// Calendar and Catch Up, when the operator turned them on in the plugin.
   PluginExtras pluginExtras = PluginExtras.none;
+
+  /// The viewer's Rewind: profile menu entry and the January Home card.
+  RewindState rewind = RewindState.none;
   bool featuresChecked = false;
   String? featureError;
 
@@ -334,14 +423,21 @@ class ExtrasState extends ChangeNotifier {
   /// the shell is open.
   void start() {
     if (isPreview || _timer != null || _disposed) return;
-    unawaited(_tick());
+    unawaited(_tick(resumed: featuresChecked));
     _timer = Timer.periodic(loopInterval, (_) => unawaited(_tick()));
+    final client = catalog.client;
+    if (client?.session != null) {
+      _socket = DisplayConnection(client!, _incoming, connect: connect);
+      unawaited(_socket!.run());
+    }
   }
 
-  Future<void> _tick() async {
+  Future<void> _tick({bool resumed = false}) async {
     await checkFeatures();
     if (_disposed) return;
-    if (hasNotifications) await refreshNotifications();
+    if (hasNotifications && _timer != null) {
+      await refreshNotifications(force: resumed);
+    }
   }
 
   bool _checkingFeatures = false;
@@ -362,6 +458,12 @@ class ExtrasState extends ChangeNotifier {
         if (e.kind == ClientErrorKind.unauthorized) {
           pluginExtras = PluginExtras.none;
         }
+      } catch (_) {}
+      if (_disposed) return;
+      try {
+        rewind = features.rewind
+            ? await client.rewindState()
+            : RewindState.none;
       } catch (_) {}
       if (_disposed) return;
       if (!features.notifications) {
@@ -387,6 +489,7 @@ class ExtrasState extends ChangeNotifier {
           ].contains(e.kind)) {
         features = const ServerFeatures();
         pluginExtras = PluginExtras.none;
+        rewind = RewindState.none;
         replies = [];
         hiddenReplies = [];
         requestNotices = [];
@@ -397,6 +500,31 @@ class ExtrasState extends ChangeNotifier {
     _checkingFeatures = false;
     featuresChecked = true;
     _changed();
+  }
+
+  /// Showing the January card counts as an invitation; the server allows
+  /// two. Returns false (and hides the card) when none are left.
+  Future<bool> claimRewindInvite() async {
+    final client = catalog.client, year = rewind.year;
+    if (client == null || year == null || !rewind.invite) return false;
+    final ok = await client
+        .rewindAction('claim', year)
+        .catchError((_) => false);
+    if (!ok) {
+      rewind = rewind.copyWith(invite: false);
+      _changed();
+    }
+    return ok;
+  }
+
+  /// Later, or opening the story: the card goes away on every screen.
+  void rewindHandled(String action) {
+    final client = catalog.client, year = rewind.year;
+    rewind = rewind.copyWith(invite: false);
+    _changed();
+    if (client != null && year != null && !rewind.preview) {
+      unawaited(client.rewindAction(action, year).catchError((_) => false));
+    }
   }
 
   Future<void> refreshNotifications({bool force = false}) async {
@@ -430,7 +558,7 @@ class ExtrasState extends ChangeNotifier {
     }
     if (!force &&
         DateTime.now().difference(_lastReplyCheck) <
-            const Duration(seconds: 120)) {
+            const Duration(seconds: 25)) {
       return;
     }
     loadingReplies = true;
@@ -443,6 +571,11 @@ class ExtrasState extends ChangeNotifier {
       final result = await client.inboxMessages();
       if (_disposed || !features.notifications) return;
       replies = result.keeping(replies);
+      if (result.replies != null) {
+        banners.addAll(
+          _baseline.receive(result.replies!).where((r) => !isReplyRead(r)),
+        );
+      }
       replyError = result.partial
           ? 'Some messages could not be refreshed.'
           : null;
@@ -606,6 +739,12 @@ class ExtrasState extends ChangeNotifier {
       replyError = null;
       _changed();
       final client = catalog.client;
+      if (reply.ticketId != null && client != null) {
+        try {
+          await client.acknowledgeReply(reply.id, reply.updatedAt);
+        } catch (_) {}
+        if (_disposed) return;
+      }
       if (features.notificationReads &&
           !reply.isAnnouncement &&
           accountNotificationReads?.replies.contains(reply.accountReadKey) !=
@@ -676,7 +815,9 @@ class ExtrasState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _timer?.cancel();
+    suspend();
+    banners.clear();
+    expandedText = null;
     super.dispose();
   }
 }

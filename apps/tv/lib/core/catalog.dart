@@ -145,20 +145,36 @@ abstract class Catalog {
   /// The episode Play starts from a series or season page.
   Future<MediaItem?> nextEpisode(MediaItem seriesOrSeason);
 
-  /// The episode after [episode], crossing into the next season; null at the
-  /// end of the series.
-  Future<MediaItem?> episodeAfter(MediaItem episode) async {
+  Future<MediaItem?> episodeAfter(MediaItem episode) =>
+      _adjacentEpisode(episode, forward: true);
+
+  Future<MediaItem?> episodeBefore(MediaItem episode) =>
+      _adjacentEpisode(episode, forward: false);
+
+  /// Follow the server's order, skipping empty seasons without wrapping.
+  Future<MediaItem?> _adjacentEpisode(
+    MediaItem episode, {
+    required bool forward,
+  }) async {
     final seriesId = episode.seriesId;
     final seasonId = episode.seasonId;
     if (seriesId == null || seasonId == null) return null;
     final inSeason = await episodes(seriesId, seasonId);
     final index = inSeason.indexWhere((e) => e.id == episode.id);
-    if (index >= 0 && index + 1 < inSeason.length) return inSeason[index + 1];
+    if (index < 0) return null;
+    final step = forward ? 1 : -1;
+    final target = index + step;
+    if (target >= 0 && target < inSeason.length) return inSeason[target];
     final allSeasons = await seasons(seriesId);
     final seasonIndex = allSeasons.indexWhere((s) => s.id == seasonId);
-    for (final season in allSeasons.skip(seasonIndex + 1)) {
-      final next = await episodes(seriesId, season.id);
-      if (next.isNotEmpty) return next.first;
+    if (seasonIndex < 0) return null;
+    for (
+      var i = seasonIndex + step;
+      i >= 0 && i < allSeasons.length;
+      i += step
+    ) {
+      final items = await episodes(seriesId, allSeasons[i].id);
+      if (items.isNotEmpty) return forward ? items.first : items.last;
     }
     return null;
   }

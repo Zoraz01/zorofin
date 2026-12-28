@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zorofin_tv/app_state.dart';
 import 'package:zorofin_tv/extras_state.dart';
+import 'package:zorofin_tv/core/device_playback.dart';
 import 'package:zorofin_tv/core/preview_catalog.dart';
 import 'package:zorofin_tv/core/requests.dart';
 import 'package:zorofin_tv/core/session_store.dart';
@@ -39,7 +40,7 @@ void main() {
   testWidgets('Back closes the account menu without leaving the app', (
     tester,
   ) async {
-    await _preview(tester);
+    final state = await _preview(tester);
     await tester.tap(find.bySemanticsLabel(RegExp('^Account menu')).first);
     await tester.pumpAndSettle();
 
@@ -65,6 +66,68 @@ void main() {
           .label,
       'Home',
     );
+
+    if (DevicePlayback.isSamsungTv) {
+      // A single Return must never both dismiss support and exit the app.
+      final extras = state.messageSource.value!;
+      final reply = extras.replies.first;
+      extras.banners.add(reply);
+      await extras.refreshNotifications(force: true);
+      await tester.pumpAndSettle();
+      final focus = FocusManager.instance.primaryFocus;
+      final exits = <MethodCall>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemNavigator.pop') exits.add(call);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      Future<void> pressReturn([
+        LogicalKeyboardKey key = LogicalKeyboardKey.escape,
+      ]) async {
+        expect(
+          await simulateKeyDownEvent(
+            key,
+            physicalKey: PhysicalKeyboardKey.escape,
+          ),
+          isTrue,
+        );
+        expect(
+          await simulateKeyUpEvent(
+            key,
+            physicalKey: PhysicalKeyboardKey.escape,
+          ),
+          isTrue,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await pressReturn();
+      expect(extras.banners, isEmpty);
+      expect(extras.isReplyRead(reply), isFalse);
+      expect(FocusManager.instance.primaryFocus, same(focus));
+      expect(find.text('Exit Zorofin?'), findsNothing);
+      await pressReturn(LogicalKeyboardKey.goBack);
+      expect(find.text('Exit Zorofin?'), findsOneWidget);
+      await pressReturn();
+      expect(find.text('Exit Zorofin?'), findsNothing);
+      expect(exits, isEmpty);
+      await pressReturn();
+      expect(find.text('Exit Zorofin?'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(find.text('Exit Zorofin?'), findsNothing);
+      expect(exits, isEmpty);
+      await pressReturn();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(exits, hasLength(1));
+      return;
+    }
 
     // With nothing left to close, Back reaches the platform again.
     expect(await simulateKeyDownEvent(LogicalKeyboardKey.escape), isFalse);

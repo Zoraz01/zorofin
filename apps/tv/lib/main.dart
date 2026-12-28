@@ -1,6 +1,9 @@
+import 'message_layer.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app_state.dart';
+import 'core/device_playback.dart';
 import 'core/form_factor.dart';
 import 'core/preferences.dart';
 import 'core/web_tv.dart';
@@ -113,10 +116,12 @@ class _ZorofinTvAppState extends State<ZorofinTvApp> {
       await navigator.maybePop();
       return;
     }
-    if (!isWebTv || _exitPrompt) return;
+    // LG and Samsung store rules: Back on the first screen asks before
+    // closing the app, in a popup the app draws itself.
+    if (!(isWebTv || DevicePlayback.isSamsungTv) || _exitPrompt) return;
     _exitPrompt = true;
     final exit = await showDialog<bool>(
-      context: navigator.context,
+      context: navigator.overlay!.context,
       builder: (context) => AlertDialog(
         title: const Text('Exit Zorofin?'),
         actions: [
@@ -133,7 +138,12 @@ class _ZorofinTvAppState extends State<ZorofinTvApp> {
       ),
     );
     _exitPrompt = false;
-    if (exit == true) closeWebTv();
+    if (exit != true) return;
+    if (isWebTv) {
+      closeWebTv();
+    } else {
+      await SystemNavigator.pop();
+    }
   }
 
   @override
@@ -171,7 +181,13 @@ class _ZorofinTvAppState extends State<ZorofinTvApp> {
                           media.disableAnimations ||
                           state.preferences.value.reduceMotion,
                     ),
-                    child: TvScale(child: child ?? const SizedBox()),
+                    child: TvScale(
+                      child: MessageLayer(
+                        state: state,
+                        phone: false,
+                        child: child ?? const SizedBox(),
+                      ),
+                    ),
                   );
                 },
               ),
@@ -196,6 +212,9 @@ class _ZorofinTvAppState extends State<ZorofinTvApp> {
                 key: ObjectKey(catalog),
                 state: state,
                 catalog: catalog,
+                onRootBack: isWebTv || DevicePlayback.isSamsungTv
+                    ? _rootBack
+                    : null,
               );
             },
           ),

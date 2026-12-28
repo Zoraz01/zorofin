@@ -24,13 +24,22 @@ def require(condition, message):
 DISTRIBUTIONS = ("universal-tv", "google-play-tv", "google-play-mobile")
 
 
+def app_version(pubspec=Path(__file__).resolve().parents[2] / "pubspec.yaml"):
+    """Use the same checked-in marketing version as the Flutter build."""
+    versions = re.findall(r"^version:[ \t]+(\d+\.\d+\.\d+)\+\d+[ \t]*$",
+                          pubspec.read_text(encoding="utf-8"), re.M)
+    require(len(versions) == 1, "Expected one version: X.Y.Z+build in pubspec.yaml")
+    return versions[0]
+
+
 def check_manifest(xml, version_code, distribution):
+    version_name = app_version()
     require(distribution in DISTRIBUTIONS, "Unknown distribution")
     root = ET.fromstring(xml)
     require(root.tag == "manifest", "Missing manifest root")
     require(root.get("package") == PACKAGE, "Unexpected package ID")
     require(root.get(ANDROID + "versionCode") == str(version_code), "Wrong versionCode")
-    require(root.get(ANDROID + "versionName") == "1.4.0", "Wrong versionName")
+    require(root.get(ANDROID + "versionName") == version_name, "Wrong versionName")
     features = root.findall("uses-feature")
     for name, expected in (
         ("android.software.leanback", "true" if distribution == "google-play-tv" else "false"),
@@ -62,7 +71,7 @@ def check_manifest(xml, version_code, distribution):
                 "Exported MAIN/LAUNCHER activity missing")
     sdk = root.find("uses-sdk")
     return {"distribution": distribution, "packageId": PACKAGE,
-            "versionCode": int(version_code), "versionName": "1.4.0",
+            "versionCode": int(version_code), "versionName": version_name,
             "leanbackRequired": distribution == "google-play-tv",
             "touchscreenRequired": False,
             "minSdk": sdk.get(ANDROID + "minSdkVersion") if sdk is not None else None,
@@ -118,7 +127,7 @@ def main():
     receipt = {"verificationStatus": "unverified", "expectedSourceSha": args.source_sha,
                "workflowRunId": os.environ.get("GITHUB_RUN_ID"),
                "workflowRunNumber": os.environ.get("GITHUB_RUN_NUMBER"),
-               "expectedVersionCode": args.version_code,
+               "expectedVersionCode": args.version_code, "expectedVersionName": app_version(),
                "expectedDartDefines": {"ZOROFIN_REQUESTS": "true", "ZOROFIN_PREVIEW_SEED": "1"},
                "artifacts": [],
                "deviceAcceptance": "pending", "playAcceptance": "pending"}

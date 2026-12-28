@@ -62,7 +62,8 @@ enum PublicDocument {
       (
         "Visiting our public website",
         [
-          "Our public information pages are hosted on Cloudflare. Cloudflare processes basic connection and request information, such as your network address, to deliver the pages and protect the service. These pages do not include advertising, analytics scripts or a sign-in form. Contacting app support by email is a separate action you choose to take.",
+          "Our public information pages are hosted on Cloudflare. Cloudflare processes basic connection and request information, such as your network address, to deliver the pages and protect the service. These pages do not include advertising or a sign-in form. Contacting app support by email is a separate action you choose to take.",
+          "To count visits, these pages use Cloudflare Web Analytics. It sets no cookies, stores nothing in your browser and does not fingerprint visitors. We see totals only: page views, page load times, the site a visit came from, the country, and the type of device and browser. We cannot see who an individual visitor is, and this does not apply inside the apps.",
         ],
       ),
       (
@@ -151,9 +152,63 @@ enum PublicDocument {
         ],
       ),
       (
+        "Spring (2019)",
+        [
+          "© Blender Foundation | studio.blender.org. Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/. License information: https://studio.blender.org/projects/spring/pages/about/. The complete film and its credits are retained; artwork uses cropped/scaled film frames.",
+        ],
+      ),
+      (
+        "Cosmos Laundromat: First Cycle (2015)",
+        [
+          "© Blender Foundation | gooseberry.blender.org. Creative Commons Attribution 3.0: https://creativecommons.org/licenses/by/3.0/. License information: https://gooseberry.blender.org/sharing/. The complete film and its credits are retained; artwork uses cropped/scaled film frames.",
+        ],
+      ),
+      (
+        "Caminandes 1: Llama Drama (2013)",
+        [
+          "© Blender Foundation | studio.blender.org. Creative Commons Attribution 4.0 on the Blender Studio download: https://creativecommons.org/licenses/by/4.0/. Publisher record: https://studio.blender.org/projects/api/assets/2362/?site_context=featured_artwork. The complete film and its credits are retained; artwork uses cropped/scaled film frames.",
+        ],
+      ),
+      (
+        "Sprite Fright (2021)",
+        [
+          "© Blender Foundation | studio.blender.org. Released under a Creative Commons Attribution (CC BY) license; see the project's license page for the version: https://studio.blender.org/projects/sprite-fright/pages/about/. The complete film and its credits are retained; artwork uses cropped/scaled film frames.",
+        ],
+      ),
+      (
+        "Coffee Run (2020)",
+        [
+          "© Blender Foundation | studio.blender.org. Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/. License information: https://studio.blender.org/projects/coffee-run/pages/licensing/. The complete film and its credits are retained; artwork uses cropped/scaled film frames.",
+        ],
+      ),
+      (
+        "Charge (2022)",
+        [
+          "© Blender Foundation | studio.blender.org. Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/. License information: https://studio.blender.org/terms-and-conditions/. The complete film and its credits are retained; artwork uses cropped/scaled film frames.",
+        ],
+      ),
+      (
+        "Wing It! (2023)",
+        [
+          "© Blender Foundation | studio.blender.org. Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/. License information: https://studio.blender.org/projects/wing-it/pages/licensing/. The complete film and its credits are retained; artwork uses cropped/scaled film frames.",
+        ],
+      ),
+      (
+        "The Great Train Robbery (1903)",
+        [
+          "Edwin S. Porter / Edison Manufacturing Co. Public domain in the United States. Source: Library of Congress, https://www.loc.gov/item/00694220/. The silent film is used; artwork uses cropped/scaled film frames.",
+        ],
+      ),
+      (
+        "Sherlock Holmes (1954), three episodes",
+        [
+          "Produced by Sheldon Reynolds. The Case of the Cunningham Heritage, The Case of Lady Beryl and The Case of the Pennsylvania Gun, from the Internet Archive, which labels each episode public domain: https://archive.org/details/SherlockHolmes1954-55. Artwork and episode stills use cropped/scaled frames.",
+        ],
+      ),
+      (
         "Screenshot attribution",
         [
-          "Keep the film name, Blender Foundation credit, source and license with any exported screenshot or promotional material containing these images. Identify crops or other adaptations. This permission does not establish rights to Zorofin branding or third-party trademark logos.",
+          "Keep the film name, creator credit, source and license with any exported screenshot or promotional material containing these images. Identify crops or other adaptations. This permission does not establish rights to Zorofin branding or third-party trademark logos.",
         ],
       ),
     ],

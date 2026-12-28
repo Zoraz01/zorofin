@@ -136,11 +136,12 @@ class HomeRowOrder {
   }
 }
 
-/// Server-ranked Next Up first, using matching resume records at that rank;
-/// remaining resume titles follow (Apple `ContinueWatchingFeed`).
+/// Sort one playable card per title by viewer activity, including the last
+/// completed episode of a show whose next episode has never been played.
 List<MediaItem> continueWatching(
   List<MediaItem> resume,
   List<MediaItem> nextUp, {
+  List<MediaItem> history = const [],
   int limit = 40,
 }) {
   final ids = <String>{};
@@ -152,43 +153,52 @@ List<MediaItem> continueWatching(
     return show == null || show.isEmpty ? null : show;
   }
 
-  final resumable = resume
-      .where(
-        (i) =>
-            i.id.isNotEmpty &&
-            i.name.isNotEmpty &&
-            (i.type == 'Movie' || i.isEpisode),
-      )
-      .toList();
-  final resumeByID = <String, MediaItem>{},
-      resumeBySeries = <String, MediaItem>{};
-  for (final item in resumable.where((i) => i.isEpisode)) {
-    resumeByID.putIfAbsent(item.id, () => item);
-    final show = showID(item);
-    if (show != null) resumeBySeries.putIfAbsent(show, () => item);
+  int played(MediaItem item) =>
+      item.userData?.lastPlayedDate?.microsecondsSinceEpoch ?? 0;
+  final showDates = <String, int>{};
+  // Dart's sort is unstable. Preserve server order for ties and missing dates.
+  List<MediaItem> ranked(List<MediaItem> items, int Function(MediaItem) date) {
+    final entries = items.indexed.toList();
+    entries.sort((a, b) {
+      final order = date(b.$2).compareTo(date(a.$2));
+      return order != 0 ? order : a.$1.compareTo(b.$1);
+    });
+    return entries.map((entry) => entry.$2).toList();
   }
-  // Jellyfin supplies cross-season selection and viewing-history order.
+
   final candidates = [
-    for (final item in nextUp.where(
+    ...ranked(resume, played).where(
+      (i) =>
+          i.id.isNotEmpty &&
+          i.name.isNotEmpty &&
+          (i.type == 'Movie' || i.isEpisode),
+    ),
+    ...nextUp.where(
       (i) =>
           i.id.isNotEmpty &&
           i.name.isNotEmpty &&
           i.isEpisode &&
           i.userData?.played != true,
-    ))
-      resumeByID[item.id] ?? resumeBySeries[showID(item)] ?? item,
-    ...resumable,
+    ),
   ];
+  for (final item in [...history, ...candidates]) {
+    final show = showID(item);
+    if (show != null && played(item) > (showDates[show] ?? 0)) {
+      showDates[show] = played(item);
+    }
+  }
   for (final item in candidates) {
-    if (selected.length >= cap) break;
-    if (item.id.isEmpty || item.name.isEmpty || ids.contains(item.id)) continue;
+    if (ids.contains(item.id)) continue;
     final show = showID(item);
     if (show != null && series.contains(show)) continue;
     ids.add(item.id);
-    if (show != null && show.isNotEmpty) series.add(show);
+    if (show != null) series.add(show);
     selected.add(item);
   }
-  return selected;
+  return ranked(
+    selected,
+    (item) => showDates[showID(item)] ?? played(item),
+  ).take(cap).toList();
 }
 
 /// A small browse selection from recent movies and shows (Apple
@@ -411,6 +421,9 @@ abstract final class ClientHomeRows {
   static const shortMovieMinutes = 90;
   static const recentDays = 14;
   static const sportsWindow = Duration(hours: 12);
+
+  /// A followed team's game joins the row this long before it starts.
+  static const sportsSoon = Duration(hours: 1);
   static const cardLimit = 20;
 
   /// Legacy v1 rows in contract order. A client row wins unless it failed and
@@ -561,12 +574,15 @@ abstract final class ClientHomeRows {
     });
   }
 
+  /// Games for the viewer's teams that are on now or start within the hour.
+  /// No teams, no row: generic sports channels never fill it.
   static List<HomeRowCard> sports(
     List<LiveProgram> programs, {
     required List<MediaItem> channels,
     required List<String> teams,
     required DateTime now,
   }) {
+    if (teams.isEmpty) return const [];
     final byId = {for (final c in channels.reversed) c.id: c};
     final seen = <String>{};
     final picks = <(HomeRowCard, DateTime)>[];
@@ -584,14 +600,13 @@ abstract final class ClientHomeRows {
           start == null ||
           end == null ||
           !end.isAfter(now) ||
-          start.isAfter(now.add(sportsWindow)) ||
+          start.isAfter(now.add(sportsSoon)) ||
           !start.isAfter(now.subtract(sportsWindow)) ||
           channel == null ||
           id == null ||
           id.isEmpty ||
           !seen.add(id) ||
-          (teams.isNotEmpty &&
-              !teamMatches('${p.name} ${p.overview ?? ''}', teams))) {
+          !teamMatches('${p.name} ${p.overview ?? ''}', teams)) {
         continue;
       }
       picks.add((
@@ -1162,7 +1177,7 @@ extension HomeReads on JellyfinClient {
   /// Resume and next episodes as one shelf; one failing half keeps the other
   /// unless the session itself is gone.
   Future<({List<MediaItem> items, bool partial})> continueWatchingFeed() async {
-    Object? resumeError, nextError;
+    Object? resumeError, nextError, historyError;
     final pages = await Future.wait([
       resume().catchError((Object e) {
         resumeError = e;
@@ -1172,8 +1187,27 @@ extension HomeReads on JellyfinClient {
         nextError = e;
         return ItemPage(items: const []);
       }),
+      request(
+        ItemPage.fromJson,
+        ['Items'],
+        query: {
+          ..._viewer(),
+          'recursive': 'true',
+          'includeItemTypes': 'Episode',
+          'isPlayed': 'true',
+          'enableImages': 'false',
+          'enableUserData': 'true',
+          'enableTotalRecordCount': 'false',
+          'sortBy': 'DatePlayed',
+          'sortOrder': 'Descending',
+          'limit': '100',
+        },
+      ).catchError((Object e) {
+        historyError = e;
+        return ItemPage(items: const []);
+      }),
     ]);
-    for (final error in [resumeError, nextError]) {
+    for (final error in [resumeError, nextError, historyError]) {
       if (error is ClientError &&
           const [
             ClientErrorKind.unauthorized,
@@ -1186,7 +1220,11 @@ extension HomeReads on JellyfinClient {
     }
     if (resumeError != null && nextError != null) throw resumeError!;
     return (
-      items: continueWatching(pages[0].items, pages[1].items),
+      items: continueWatching(
+        pages[0].items,
+        pages[1].items,
+        history: pages[2].items,
+      ),
       partial: resumeError != null || nextError != null,
     );
   }
@@ -1453,7 +1491,7 @@ extension HomeReads on JellyfinClient {
           'isSports': 'true',
           'minEndDate': now.toUtc().toIso8601String(),
           'maxStartDate': now
-              .add(ClientHomeRows.sportsWindow)
+              .add(ClientHomeRows.sportsSoon)
               .toUtc()
               .toIso8601String(),
           'sortBy': 'StartDate',
@@ -1576,8 +1614,8 @@ extension HomeReads on JellyfinClient {
         'Your teams / starting soon',
         sports,
         empty: teams.isEmpty
-            ? 'No upcoming sports are listed.'
-            : 'No broadcasts for your teams are listed in the next 12 hours.',
+            ? 'Follow your teams to see their games here.'
+            : 'None of your teams are on now or starting soon.',
       ),
     ];
   }

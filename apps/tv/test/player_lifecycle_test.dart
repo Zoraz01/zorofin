@@ -122,6 +122,18 @@ class FakeCatalog extends JellyfinCatalog {
     MediaItem(id: 'season', name: 'Season 1', type: 'Season', indexNumber: 1),
   ];
   @override
+  Future<List<MediaItem>> episodes(String seriesId, String seasonId) async => [
+    for (final id in ['previous', 'movie', 'next'])
+      MediaItem(
+        id: id,
+        name: id,
+        type: 'Episode',
+        seriesId: seriesId,
+        seasonId: seasonId,
+      ),
+  ];
+
+  @override
   Future<ItemPage> episodePage(
     String seriesId,
     String seasonId, {
@@ -233,7 +245,252 @@ Future<FakeVideo> openPlayerForStateTest(
   return video;
 }
 
+Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyEvent(
+    key,
+    physicalKey: switch (key) {
+      LogicalKeyboardKey.mediaSkipBackward => PhysicalKeyboardKey.mediaRewind,
+      LogicalKeyboardKey.mediaSkipForward =>
+        PhysicalKeyboardKey.mediaFastForward,
+      _ => null,
+    },
+  );
+  await tester.pumpAndSettle();
+}
+
+List<bool> observeScreenAwake(WidgetTester tester) {
+  const channel = MethodChannel('org.zorofin.tv/platform');
+  final changes = <bool>[];
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    if (call.method == 'setPlaybackActive') changes.add(call.arguments as bool);
+    return null;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  return changes;
+}
+
+Future<void> closeTestPlayer(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox());
+  // The native event stream cancels in the root zone. Let disposal finish
+  // and cancel the Tizen release timeout before checking for pending timers.
+  await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('live transport follows the available time shift window', (
+    tester,
+  ) async {
+    final video = await openPlayerForStateTest(
+      tester,
+      live: true,
+      duration: const Duration(minutes: 3),
+    );
+    expect(find.bySemanticsLabel('Back 10 seconds'), findsOneWidget);
+    await press(tester, LogicalKeyboardKey.arrowLeft);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(video.seeks, 1);
+    expect(video.position, Duration.zero);
+    await press(tester, LogicalKeyboardKey.mediaFastForward);
+    expect(video.position, const Duration(seconds: 30));
+    await closeTestPlayer(tester);
+  });
+
+  testWidgets('rewind on HLS restarts at the requested position', (
+    tester,
+  ) async {
+    final video = await openPlayerForStateTest(
+      tester,
+      transcode: true,
+      duration: const Duration(minutes: 5),
+      startTicks: 600000000,
+    );
+    await press(tester, LogicalKeyboardKey.mediaRewind);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(video.creates, 2);
+    expect(video.position, const Duration(seconds: 50));
+    await closeTestPlayer(tester);
+  });
+
+  testWidgets(
+    'leaving the foreground clears the wake request',
+    (tester) async {
+      final changes = observeScreenAwake(tester);
+      await openPlayerForStateTest(
+        tester,
+        duration: const Duration(minutes: 5),
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pumpAndSettle();
+      expect(changes, [true, false]);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(changes, [true, false]);
+      await press(tester, LogicalKeyboardKey.mediaPlay);
+      expect(changes, [true, false, true]);
+      await closeTestPlayer(tester);
+    },
+    skip: DevicePlayback.isSamsungTv,
+  );
+
+  testWidgets('previous episode button and remote next switch actual streams', (
+    tester,
+  ) async {
+    final video = await openPlayerForStateTest(
+      tester,
+      episode: true,
+      duration: const Duration(minutes: 5),
+    );
+    await press(tester, LogicalKeyboardKey.arrowLeft);
+    await press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'player-previous');
+    await press(tester, LogicalKeyboardKey.select);
+    // Cancel the previous decoder's event stream in the root zone.
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(video.creates, 2);
+    expect(
+      tester.widget<PlayerControls>(find.byType(PlayerControls)).title,
+      contains('previous'),
+    );
+    await press(tester, LogicalKeyboardKey.mediaTrackPrevious);
+    expect(video.creates, 2);
+    expect(find.text('No previous episode'), findsWidgets);
+    await press(tester, LogicalKeyboardKey.mediaTrackNext);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(video.creates, 3);
+    expect(
+      tester.widget<PlayerControls>(find.byType(PlayerControls)).title,
+      contains('movie'),
+    );
+    await closeTestPlayer(tester);
+  });
+
+  testWidgets('remote can rewind and advance from visible transport controls', (
+    tester,
+  ) async {
+    final video = await openPlayerForStateTest(
+      tester,
+      duration: const Duration(minutes: 5),
+      startTicks: 600000000,
+    );
+    await press(tester, LogicalKeyboardKey.arrowLeft);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(video.position, const Duration(seconds: 50));
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(video.position, const Duration(seconds: 80));
+    await press(tester, LogicalKeyboardKey.mediaTrackPrevious);
+    expect(video.position, const Duration(seconds: 70));
+    await press(tester, LogicalKeyboardKey.mediaTrackNext);
+    expect(video.position, const Duration(seconds: 100));
+    expect(video.creates, 1);
+    await closeTestPlayer(tester);
+  });
+
+  testWidgets(
+    'left reveals rewind directly and skip keys work on paused video',
+    (tester) async {
+      final video = await openPlayerForStateTest(
+        tester,
+        duration: const Duration(minutes: 5),
+        startTicks: 600000000,
+      );
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(video.position, const Duration(seconds: 60));
+      await press(tester, LogicalKeyboardKey.select);
+      expect(video.position, const Duration(seconds: 50));
+      await press(tester, LogicalKeyboardKey.mediaPause);
+      await press(tester, LogicalKeyboardKey.mediaSkipBackward);
+      expect(video.position, const Duration(seconds: 40));
+      await press(tester, LogicalKeyboardKey.mediaSkipForward);
+      expect(video.position, const Duration(seconds: 70));
+      expect(
+        tester.widget<PlayerControls>(find.byType(PlayerControls)).phase,
+        PlayerPhase.paused,
+      );
+      await closeTestPlayer(tester);
+    },
+  );
+
+  testWidgets(
+    'a deliberate pause during buffering survives recovery',
+    (tester) async {
+      final changes = observeScreenAwake(tester);
+      final video = await openPlayerForStateTest(
+        tester,
+        duration: const Duration(minutes: 5),
+      );
+      final events = video.streams[1]!;
+      events.add(VideoEvent(eventType: VideoEventType.bufferingStart));
+      await tester.pump();
+      expect(changes, [true]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.mediaPause);
+      await tester.pump();
+      expect(changes, [true, false]);
+      events.add(VideoEvent(eventType: VideoEventType.bufferingEnd));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<PlayerControls>(find.byType(PlayerControls)).phase,
+        PlayerPhase.paused,
+      );
+      expect(video.creates, 1);
+      await press(tester, LogicalKeyboardKey.mediaPlay);
+      expect(changes, [true, false, true]);
+      await closeTestPlayer(tester);
+    },
+    skip: DevicePlayback.isSamsungTv,
+  );
+
+  testWidgets(
+    'screen stays awake only during active playback',
+    (tester) async {
+      final changes = observeScreenAwake(tester);
+      final video = await openPlayerForStateTest(
+        tester,
+        duration: const Duration(minutes: 5),
+      );
+      video.streams[1]!.add(
+        VideoEvent(eventType: VideoEventType.bufferingStart),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      expect(changes, [true]);
+      video.streams[1]!.add(VideoEvent(eventType: VideoEventType.bufferingEnd));
+      await tester.pumpAndSettle();
+      expect(changes, [true]);
+      await press(tester, LogicalKeyboardKey.mediaPause);
+      await press(tester, LogicalKeyboardKey.mediaPlay);
+      expect(changes, [true, false, true]);
+      video.streams[1]!.add(VideoEvent(eventType: VideoEventType.completed));
+      await tester.pumpAndSettle();
+      expect(changes, [true, false, true, false]);
+      await closeTestPlayer(tester);
+    },
+    skip: DevicePlayback.isSamsungTv,
+  );
+
+  testWidgets(
+    'live playback keeps screen awake and releases on exit',
+    (tester) async {
+      final changes = observeScreenAwake(tester);
+      await openPlayerForStateTest(tester, live: true, duration: Duration.zero);
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.bySemanticsLabel('Back 10 seconds'), findsNothing);
+      expect(changes, [true]);
+      await closeTestPlayer(tester);
+      expect(changes, [true, false]);
+    },
+    skip: DevicePlayback.isSamsungTv,
+  );
+
   testWidgets(
     'Android retries a failed stream once with the compatible profile',
     (tester) async {
@@ -294,6 +551,7 @@ void main() {
   testWidgets(
     'a dropped connection waits for the server and resumes at the same place',
     (tester) async {
+      final changes = observeScreenAwake(tester);
       final video = await openPlayerForStateTest(
         tester,
         duration: const Duration(minutes: 5),
@@ -308,6 +566,16 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Reconnecting…'), findsOneWidget);
       expect(find.text('Unable to play'), findsNothing);
+      if (!DevicePlayback.isSamsungTv) expect(changes, [true, false]);
+      // Up used to put the transport and a second spinner over Reconnecting.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump(const Duration(milliseconds: 300));
+      final transport = find.ancestor(
+        of: find.byType(PlayerControls),
+        matching: find.byType(AnimatedOpacity),
+      );
+      expect(tester.widget<AnimatedOpacity>(transport.first).opacity, 0);
+      expect(find.text('Reconnecting…'), findsOneWidget);
       // Still away after two checks: keep waiting, no new stream.
       await tester.pump(const Duration(seconds: 7));
       expect(video.sources, hasLength(1));
@@ -316,6 +584,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
+      if (!DevicePlayback.isSamsungTv) expect(changes, [true, false, true]);
       // The same kind of stream again, at the same place.
       expect(video.sources, hasLength(2));
       expect(video.sources.last, contains('static=true'));

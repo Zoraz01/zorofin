@@ -32,7 +32,7 @@ void main() {
   test('authorization header strips quotes and control characters', () {
     expect(
       identity.authorization('tok'),
-      'MediaBrowser Client="Zorofin", Device="Test TV", DeviceId="dev-1", Version="1.5.0", Token="tok"',
+      'MediaBrowser Client="Zorofin", Device="Test TV", DeviceId="dev-1", Version="1.6.0", Token="tok"',
     );
   });
 

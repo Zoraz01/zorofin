@@ -28,6 +28,11 @@ enum RequestRoutes {
   List<String> get submit => _path(['request']);
   List<String> get search => _path(['search']);
   List<String> discover(List<String> rest) => _path(['discover', ...rest]);
+
+  /// Browse tiles and catalog pages exist only on the plugin's routes;
+  /// callers check `ServerFeatures.requestsBrowse` first.
+  List<String> get browse => ['Zorofin', 'Requests', 'browse'];
+  List<String> catalog(String kind) => ['Zorofin', 'Requests', 'catalog', kind];
   List<String> title(RequestKind kind, int id) => _path([kind.name, '$id']);
   List<String> get activity => switch (this) {
     enhanced => ['JellyfinEnhanced', 'arr', 'requests'],

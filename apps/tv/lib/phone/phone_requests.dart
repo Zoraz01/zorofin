@@ -7,8 +7,13 @@ import '../core/preferences.dart';
 import '../core/requests.dart';
 import '../extras_state.dart';
 import '../ui/screens/requests_screen.dart'
-    show RequestPoster, requestErrorMessage, requestPreviewTitles;
+    show
+        RequestPoster,
+        requestErrorMessage,
+        requestPreviewTiles,
+        requestPreviewTitles;
 import '../ui/theme.dart';
+import '../ui/widgets/media_card.dart' show PreviewArtwork;
 import 'phone_connect.dart' show confirmPhone;
 import 'phone_detail.dart' show showPhoneChoices;
 import 'phone_scope.dart';
@@ -29,7 +34,8 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
     ('trending', 'Trending'),
     ('movies', 'Movies'),
     ('tv', 'TV shows'),
-    ('upcoming', 'Coming soon'),
+    ('upcoming', 'Coming soon to theaters'),
+    ('tvUpcoming', 'Coming soon on TV'),
   ];
   static const _filters = [
     ('all', 'All statuses'),
@@ -53,6 +59,11 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
   List<RequestActivityItem> _personal = [];
   RequestQueue? _personalQueue;
   List<RequestJournalEntry> _pending = [];
+  RequestBrowseTiles? _tiles;
+  RequestBrowseTarget? _browse;
+
+  /// Hide available titles on a browse page; null follows Display settings.
+  bool? _browseHide;
   String? _error;
   bool _loading = false;
   int _load = 0;
@@ -64,6 +75,11 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
   String get _text => _query.text.trim();
   bool get _activityMode => _category == 'activity' && _text.isEmpty;
   bool get _discoveryMode => _category == 'discover' && _text.isEmpty;
+  bool get _browseMode =>
+      _category == 'browse' && _browse != null && _text.isEmpty;
+  bool get _hideAvailable => _browseMode && _browseHide != null
+      ? _browseHide!
+      : Preferences.valueOf(context).hideAvailableRequests;
 
   @override
   void didChangeDependencies() {
@@ -125,16 +141,41 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
     });
   }
 
-  List<RequestTitle> _visible(List<RequestTitle> titles) =>
-      Preferences.valueOf(context).hideAvailableRequests
+  List<RequestTitle> _visible(List<RequestTitle> titles) => _hideAvailable
       ? titles.where((t) => t.mediaInfo?.status != 5).toList()
       : titles;
+
+  /// Opens a genre, studio or network page.
+  void _openBrowse(RequestBrowseTarget target) {
+    _query.clear();
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _set(() {
+      _category = 'browse';
+      _browse = target;
+      _browseHide = null;
+    });
+  }
+
+  void _closeBrowse() => _set(() => _category = 'discover');
+
+  /// Loads the tile rows once; Discover keeps its old rows when they fail.
+  Future<void> _loadTiles() async {
+    final client = _extras.catalog.client;
+    if (_tiles != null || client == null || !_extras.features.requestsBrowse) {
+      return;
+    }
+    try {
+      final tiles = await client.requestBrowseTiles();
+      if (mounted) setState(() => _tiles = tiles);
+    } catch (_) {}
+  }
 
   Future<void> _reload({bool quiet = false}) async {
     final load = ++_load;
     if (_extras.isPreview) {
       setState(() {
         _titles = requestPreviewTitles;
+        _tiles = requestPreviewTiles;
         _discovery = [
           for (final s in RequestDiscoverySection.values)
             RequestDiscoveryRow(s, requestPreviewTitles),
@@ -148,6 +189,7 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
     if (client == null || service == null || !_extras.requestsEnabled) return;
     final activityMode = _activityMode;
     final discoveryMode = _discoveryMode;
+    final browse = _browseMode ? _browse : null;
     final category = _category == 'activity' || _category == 'discover'
         ? 'trending'
         : _category;
@@ -168,6 +210,7 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
         throw RequestFailure.unavailable;
       }
       final pending = service.journal.entries();
+      if (discoveryMode) unawaited(_loadTiles());
       if (discoveryMode) {
         final personal = client
             .requestActivity()
@@ -192,14 +235,18 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
             queue = await client.requestQueue();
           } catch (_) {}
         }
+        final preview = (mine?.requests ?? const <RequestActivityItem>[])
+            .where((r) => r.kind != null && r.tmdbId != null)
+            .take(3)
+            .toList();
+        final resolved =
+            await queue?.resolveWarnings(preview, client.requestTitle) ??
+            preview;
         if (!mounted || load != _load) return;
         setState(() {
           _discovery = rows;
           _totalPages = 1;
-          _personal = [
-            for (final r in mine?.requests ?? const <RequestActivityItem>[])
-              if (r.kind != null && r.tmdbId != null) r,
-          ];
+          _personal = resolved;
           _personalQueue = queue;
         });
       } else if (activityMode) {
@@ -212,18 +259,26 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
         try {
           queue = await client.requestQueue();
         } catch (_) {}
+        final resolved =
+            await queue?.resolveWarnings(
+              result.requests,
+              client.requestTitle,
+            ) ??
+            result.requests;
         if (!mounted || load != _load) return;
         setState(() {
-          _activity = result.requests;
+          _activity = resolved;
           _queue = queue;
           _totalPages = (result.totalPages ?? 1).clamp(1, 500);
         });
       } else {
-        final result = await client.requestTitles(
-          category: category,
-          query: query,
-          page: page,
-        );
+        final result = browse != null
+            ? await client.requestCatalog(browse, page: page)
+            : await client.requestTitles(
+                category: category,
+                query: query,
+                page: page,
+              );
         if (!mounted || load != _load) return;
         final seen = <String>{};
         setState(() {
@@ -355,7 +410,9 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
                 ),
               ],
             ),
-            if (!_discoveryMode && !_activityMode && _text.isEmpty)
+            if (_browseMode)
+              _browseHeader(_browse!)
+            else if (!_discoveryMode && !_activityMode && _text.isEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 16),
                 child: Text(
@@ -415,16 +472,22 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
         );
       }
     }
-    return Scaffold(
-      backgroundColor: Zoro.background,
-      body: RefreshIndicator(
-        color: Zoro.jade,
-        onRefresh: _reload,
-        child: ListView(
-          controller: _scroll,
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.only(bottom: media.padding.bottom + 16),
-          children: [header, const SizedBox(height: 16), ...body],
+    return PopScope(
+      canPop: !_browseMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _browseMode) _closeBrowse();
+      },
+      child: Scaffold(
+        backgroundColor: Zoro.background,
+        body: RefreshIndicator(
+          color: Zoro.jade,
+          onRefresh: _reload,
+          child: ListView(
+            controller: _scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.only(bottom: media.padding.bottom + 16),
+            children: [header, const SizedBox(height: 16), ...body],
+          ),
         ),
       ),
     );
@@ -437,7 +500,11 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
         title: _activityMode ? 'No requests here yet' : 'No titles found',
         detail: _activityMode
             ? 'Request a title to follow its progress here.'
-            : Preferences.valueOf(context).hideAvailableRequests
+            : _browseMode && _hideAvailable
+            ? 'Try the next page, or turn off Hide available.'
+            : _browseMode
+            ? 'Try another sort.'
+            : _hideAvailable
             ? 'Try the next page, or turn off Hide available titles in Display settings.'
             : 'Try another title or browse a different section.',
       ),
@@ -558,7 +625,7 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
           child: _ActivityRow(
             item: item,
             compact: true,
-            detail: _personalQueue?.label(item),
+            detail: _personalQueue?.label(item, compact: true),
             onPressed: () => _openTitle(item.kind!, item.tmdbId!),
           ),
         ),
@@ -569,7 +636,7 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
   List<Widget> _discoveryRows() {
     final width = PhoneRequestCard.widthFor(context);
     return [
-      for (final row in _discovery)
+      for (final row in _discovery) ...[
         if (row.failed || _visible(row.titles).isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 28),
@@ -589,6 +656,8 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
                               RequestDiscoverySection.movies => 'movies',
                               RequestDiscoverySection.tv => 'tv',
                               RequestDiscoverySection.upcoming => 'upcoming',
+                              RequestDiscoverySection.tvUpcoming =>
+                                'tvUpcoming',
                               _ => 'trending',
                             },
                           ),
@@ -628,8 +697,154 @@ class _PhoneRequestsScreenState extends State<PhoneRequestsScreen> {
               ],
             ),
           ),
+        ..._browseRows(after: row.section),
+      ],
     ];
   }
+
+  /// Genres and studios follow Popular movies; genres and networks follow
+  /// Popular TV shows.
+  List<Widget> _browseRows({required RequestDiscoverySection after}) {
+    final tiles = _tiles;
+    if (tiles == null) return const [];
+    return switch (after) {
+      RequestDiscoverySection.movies => [
+        _tileRow('Movie genres', [
+          for (final g in tiles.movieGenres)
+            _PhoneGenreTile(
+              tile: g,
+              onPressed: () =>
+                  _openBrowse(RequestBrowseTarget.genre(g, RequestKind.movie)),
+            ),
+        ]),
+        _tileRow('Studios', [
+          for (final c in tiles.studios)
+            _PhoneCompanyTile(
+              tile: c,
+              onPressed: () => _openBrowse(RequestBrowseTarget.studio(c)),
+            ),
+        ]),
+      ],
+      RequestDiscoverySection.tv => [
+        _tileRow('TV genres', [
+          for (final g in tiles.tvGenres)
+            _PhoneGenreTile(
+              tile: g,
+              onPressed: () =>
+                  _openBrowse(RequestBrowseTarget.genre(g, RequestKind.tv)),
+            ),
+        ]),
+        _tileRow('Networks', [
+          for (final c in tiles.networks)
+            _PhoneCompanyTile(
+              tile: c,
+              onPressed: () => _openBrowse(RequestBrowseTarget.network(c)),
+            ),
+        ]),
+      ],
+      _ => const [],
+    };
+  }
+
+  Widget _tileRow(String title, List<Widget> tiles) {
+    if (tiles.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(title),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: _PhoneGenreTile.heightFor(context),
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: Phone.gutter),
+              itemCount: tiles.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              itemBuilder: (_, i) => tiles[i],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Genre, studio or network page header: back, logo, kicker and name,
+  /// sort chips and Hide available.
+  Widget _browseHeader(RequestBrowseTarget target) => Padding(
+    padding: const EdgeInsets.only(top: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            IconButton(
+              tooltip: 'Back to Discover',
+              icon: const Icon(Icons.arrow_back_rounded),
+              onPressed: _closeBrowse,
+            ),
+            const SizedBox(width: 4),
+            if (!target.isGenre) ...[
+              _PhoneLogoBox(
+                url: RequestArtwork.logo(target.logoPath),
+                name: target.name,
+                width: 72,
+                height: 44,
+              ),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    target.kicker.toUpperCase(),
+                    style: Zoro.font(
+                      11,
+                      weight: FontWeight.w600,
+                      color: Zoro.jade,
+                    ),
+                  ),
+                  Text(
+                    target.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Zoro.font(22, weight: FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final sort in RequestBrowseSort.values)
+              ChoiceChip(
+                label: Text(sort.title),
+                selected: sort == target.sort,
+                onSelected: (_) {
+                  if (sort != target.sort) {
+                    _set(() => _browse = target.sorted(sort));
+                  }
+                },
+              ),
+          ],
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          activeTrackColor: Zoro.jade,
+          title: Text('Hide available', style: Zoro.font(15)),
+          value: _hideAvailable,
+          onChanged: (value) => setState(() => _browseHide = value),
+        ),
+      ],
+    ),
+  );
 
   Widget _grid() => LayoutBuilder(
     builder: (context, constraints) {
@@ -969,7 +1184,7 @@ class _PhoneRequestDetailsScreenState extends State<PhoneRequestDetailsScreen> {
   String get _statusLabel {
     final title = _title;
     if (_unconfirmed) return 'Confirmation pending';
-    if (_activity?.statusLabel == 'Available') return 'Ready to watch';
+    if (_activity?.isAvailableIn(title) == true) return 'Ready to watch';
     if (_download != null) return _download!;
     if (_activity != null) return _activity!.statusLabel;
     if (_receiptStatus == 1) return 'Awaiting approval';
@@ -1048,7 +1263,7 @@ class _PhoneRequestDetailsScreenState extends State<PhoneRequestDetailsScreen> {
         personal = page.requests
             .where((r) => r.tmdbId == widget.titleId && r.kind == widget.kind)
             .firstOrNull;
-        if (personal != null) {
+        if (personal != null && !personal.isAvailableIn(fresh)) {
           final download = (await client.requestQueue()).download(personal);
           queueLabel = download?.label;
           queueProgress = download?.progress;
@@ -1552,4 +1767,140 @@ class _PhoneRequestDetailsScreenState extends State<PhoneRequestDetailsScreen> {
       ],
     ),
   );
+}
+
+/// A 16:9 genre tile: a dimmed backdrop with the name on top.
+class _PhoneGenreTile extends StatelessWidget {
+  const _PhoneGenreTile({required this.tile, required this.onPressed});
+
+  final RequestGenreTile tile;
+  final VoidCallback onPressed;
+
+  static double widthFor(BuildContext context) =>
+      PhoneWindow.of(context).tablet ? 240.0 : 176.0;
+
+  static double heightFor(BuildContext context) => widthFor(context) * 9 / 16;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = widthFor(context);
+    final url = RequestArtwork.backdrop(tile.backdropPath);
+    final placeholder = PreviewArtwork(
+      title: tile.name,
+      seed: tile.name,
+      showTitle: false,
+    );
+    return Semantics(
+      button: true,
+      label: tile.name,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPressed,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            width: width,
+            height: width * 9 / 16,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                url == null
+                    ? placeholder
+                    : Image.network(
+                        url.toString(),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => placeholder,
+                      ),
+                const ColoredBox(color: Color(0x800C0F11)),
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 10,
+                  child: Text(
+                    tile.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Zoro.font(17, weight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A studio or network tile: a white logo on a dark panel, or the name.
+class _PhoneCompanyTile extends StatelessWidget {
+  const _PhoneCompanyTile({required this.tile, required this.onPressed});
+
+  final RequestCompanyTile tile;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: tile.name,
+    excludeSemantics: true,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onPressed,
+      child: _PhoneLogoBox(
+        url: RequestArtwork.logo(tile.logoPath),
+        name: tile.name,
+        width: _PhoneGenreTile.widthFor(context),
+        height: _PhoneGenreTile.heightFor(context),
+      ),
+    ),
+  );
+}
+
+class _PhoneLogoBox extends StatelessWidget {
+  const _PhoneLogoBox({
+    required this.url,
+    required this.name,
+    required this.width,
+    required this.height,
+  });
+
+  final Uri? url;
+  final String name;
+  final double width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final fallback = Center(
+      child: Text(
+        name,
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: Zoro.font(height > 60 ? 15 : 11, weight: FontWeight.w700),
+      ),
+    );
+    final source = url;
+    return Container(
+      width: width,
+      height: height,
+      padding: EdgeInsets.symmetric(
+        horizontal: width * 0.16,
+        vertical: height * 0.22,
+      ),
+      decoration: BoxDecoration(
+        color: Zoro.panel,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: source == null
+          ? fallback
+          : Image.network(
+              source.toString(),
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => fallback,
+            ),
+    );
+  }
 }

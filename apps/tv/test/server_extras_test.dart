@@ -134,6 +134,24 @@ void main() {
       }
     });
 
+    test('requests browse needs the plugin Requests routes', () {
+      ServerFeatures read(Map<String, dynamic> requests) =>
+          ServerFeatures.fromManifest({
+            'schemaVersion': 1,
+            'features': {
+              'requests': requests,
+              'requestsBrowse': {'version': 1, 'enabled': true},
+            },
+          });
+      expect(read({'version': 2, 'enabled': true}).requestsBrowse, isTrue);
+      expect(read({'version': 1, 'enabled': true}).requestsBrowse, isFalse);
+      expect(read({'version': 2, 'enabled': false}).requestsBrowse, isFalse);
+      expect(
+        const ServerFeatures(requestsBrowse: true).requestsBrowse,
+        isFalse,
+      );
+    });
+
     test('every Requests route has a plugin path', () {
       const z = RequestRoutes.zorofin;
       expect(

@@ -1292,6 +1292,7 @@ class _EpisodeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final number = item.indexNumber == null ? '' : '${item.indexNumber}. ';
     return Focusable(
+      centerInRow: true,
       onPressed: onPressed,
       semanticLabel:
           'Episode ${item.indexNumber ?? ''}, ${item.name}${current ? ', current episode' : ''}',
@@ -1445,6 +1446,7 @@ class _CastShelf extends StatelessWidget {
                 // Focusable so the remote can scroll the row; people pages
                 // are not part of the TV app yet.
                 return Focusable(
+                  centerInRow: true,
                   onPressed: () {},
                   semanticLabel:
                       '${person.name}, ${person.role ?? person.type ?? ''}',

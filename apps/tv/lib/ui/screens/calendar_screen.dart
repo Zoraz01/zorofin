@@ -71,7 +71,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 e.kind == ClientErrorKind.unavailable &&
                 e.status == 404
             ? 'The Calendar is turned off on this server.'
-            : 'Sonarr or Radarr didn’t answer. Try again in a moment.',
+            : 'Release dates are temporarily unavailable. Try again in a moment.',
       );
     }
   }

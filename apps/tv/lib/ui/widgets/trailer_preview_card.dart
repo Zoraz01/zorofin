@@ -14,8 +14,11 @@ import 'media_card.dart';
 /// Opens a trailer stream for a preview. Tests replace it.
 typedef PreviewPlayerFactory = VideoPlayerController Function(Uri url);
 
-/// A Home poster with Apple TV's trailer preview: rest on a movie or show for
-/// two seconds and its local trailer plays muted in the widened card.
+/// A Home poster with Apple TV's trailer preview: focus widens a movie or
+/// show to its 16:9 still with the title, and after a two second rest its
+/// local trailer fades in muted over that still. The trailer never starts
+/// before the still has been on screen for [stillHold], so a slow image (LG)
+/// still goes poster, then 16:9 still, then trailer, as on Apple TV.
 /// Play/Pause pauses or replays it, moving away stops it, and it returns to
 /// the artwork after 30 seconds of playback. Never reports playback.
 class TrailerPreviewCard extends StatefulWidget {
@@ -44,11 +47,28 @@ class TrailerPreviewCard extends StatefulWidget {
   static const firstFrame = Duration(seconds: 3);
   static const cap = Duration(seconds: 30);
 
+  /// Least time the 16:9 still shows before a trailer may start.
+  static const stillHold = Duration(milliseconds: 800);
+
+  /// Longest a trailer waits for a still that has not loaded.
+  static const stillWait = Duration(seconds: 3);
+
   static PreviewPlayerFactory playerFactory = (url) =>
       VideoPlayerController.networkUrl(
         url,
         videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
       );
+
+  /// The widened card's 16:9 still; tests replace it.
+  static ImageProvider? Function(Catalog catalog, MediaItem item) stillImage =
+      (catalog, item) =>
+          switch (catalog.artwork(item, landscape: true, width: 1280)) {
+            final url? => NetworkImage(
+              url.toString(),
+              headers: catalog.imageHeaders,
+            ),
+            null => null,
+          };
 
   /// Trailer lookup; tests replace it.
   static Future<({Uri url, List<String>? subtitlePath})?> Function(
@@ -70,9 +90,21 @@ class TrailerPreviewCard extends StatefulWidget {
 class _TrailerPreviewCardState extends State<TrailerPreviewCard> {
   FocusNode? _own;
   FocusNode get _node => widget.focusNode ?? (_own ??= FocusNode());
-  Timer? _timer, _guard;
+  Timer? _timer, _guard, _hold, _stillCap;
   VideoPlayerController? _video;
   bool _visible = false, _paused = false, _none = false;
+
+  /// The widened card's 16:9 still and whether it has been on screen long
+  /// enough (or failed) for a trailer to follow.
+  ImageProvider? _still;
+  bool _stillSettled = false, _startWaiting = false;
+
+  /// This card's 16:9 still, fetched and decoded as soon as the card is built
+  /// (on screen or just off it), so focusing it widens straight into the
+  /// still instead of stretching the poster and swapping a moment later.
+  ImageProvider? _warm;
+  bool _warmed = false;
+  int _focusTurn = 0;
   int _turn = 0;
   Duration _played = Duration.zero, _last = Duration.zero;
 
@@ -86,19 +118,55 @@ class _TrailerPreviewCardState extends State<TrailerPreviewCard> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_warmed) _warmStill();
+  }
+
+  /// Decoded at the widened card's on-screen size, so a row's worth of
+  /// stills fits Flutter's image cache next to the posters.
+  ImageProvider? _stillProvider() {
+    if (!_eligible) return null;
+    final warm = _warm;
+    if (warm != null) return warm;
+    final still = TrailerPreviewCard.stillImage(widget.catalog, widget.item);
+    if (still == null) return null;
+    final prefs = Preferences.valueOf(context);
+    final height = MediaCard.widthFor(landscape: false, prefs: prefs) * 3 / 2;
+    final pixels = (height * 16 / 9 * MediaQuery.devicePixelRatioOf(context))
+        .ceil();
+    return _warm = ResizeImage.resizeIfNeeded(pixels, null, still);
+  }
+
+  void _warmStill() {
+    _warmed = true;
+    final still = _stillProvider();
+    if (still == null) return;
+    unawaited(precacheImage(still, context, onError: (_, _) {}));
+  }
+
+  @override
   void didUpdateWidget(TrailerPreviewCard old) {
     super.didUpdateWidget(old);
     if (old.focusNode != widget.focusNode) {
       (old.focusNode ?? _own)?.removeListener(_focusChanged);
       _node.addListener(_focusChanged);
     }
-    if (old.item.id != widget.item.id) _stop();
+    if (old.item.id != widget.item.id) {
+      _stop();
+      _resetStill();
+      _warm = null;
+      _warmStill();
+      if (_node.hasFocus) _loadStill(rebuild: false);
+    }
   }
 
   @override
   void dispose() {
     _node.removeListener(_focusChanged);
     _stop(rebuild: false);
+    _hold?.cancel();
+    _stillCap?.cancel();
     _own?.dispose();
     super.dispose();
   }
@@ -106,12 +174,75 @@ class _TrailerPreviewCardState extends State<TrailerPreviewCard> {
   void _focusChanged() {
     if (_node.hasFocus) {
       _none = false;
+      _loadStill();
       if (_eligible && Preferences.valueOf(context).autoplayPreviews) {
         _timer?.cancel();
-        _timer = Timer(TrailerPreviewCard.dwell, _start);
+        _timer = Timer(TrailerPreviewCard.dwell, _autoStart);
       }
     } else {
       _stop();
+      _resetStill();
+    }
+  }
+
+  void _resetStill() {
+    _focusTurn++;
+    _hold?.cancel();
+    _stillCap?.cancel();
+    _still = null;
+    _stillSettled = false;
+    _startWaiting = false;
+  }
+
+  /// Fetches the 16:9 still as focus lands, so it replaces the poster while
+  /// the card widens and is ready before the trailer.
+  void _loadStill({bool rebuild = true}) {
+    if (!_eligible || _still != null) return;
+    final turn = ++_focusTurn;
+    final still = _stillProvider();
+    if (still == null) {
+      _settleStill(turn);
+      return;
+    }
+    if (rebuild) {
+      setState(() => _still = still);
+    } else {
+      _still = still;
+    }
+    var failed = false;
+    precacheImage(still, context, onError: (_, _) => failed = true).then((_) {
+      if (!mounted || turn != _focusTurn) return;
+      if (failed) return _settleStill(turn);
+      _hold?.cancel();
+      _hold = Timer(TrailerPreviewCard.stillHold, () => _settleStill(turn));
+    });
+    // A still that never arrives does not hold the trailer back for good.
+    _stillCap?.cancel();
+    _stillCap = Timer(
+      TrailerPreviewCard.dwell + TrailerPreviewCard.stillWait,
+      () {
+        if (mounted && turn == _focusTurn) _settleStill(turn);
+      },
+    );
+  }
+
+  void _settleStill(int turn) {
+    if (!mounted || turn != _focusTurn || _stillSettled) return;
+    _stillSettled = true;
+    _stillCap?.cancel();
+    if (_startWaiting && _node.hasFocus) {
+      _startWaiting = false;
+      unawaited(_start());
+    }
+  }
+
+  /// The dwell ended: start now, or as soon as the still has had its moment.
+  void _autoStart() {
+    if (!_node.hasFocus) return;
+    if (_stillSettled) {
+      unawaited(_start());
+    } else {
+      _startWaiting = true;
     }
   }
 
@@ -228,6 +359,7 @@ class _TrailerPreviewCardState extends State<TrailerPreviewCard> {
       }
     } else if (video == null) {
       _timer?.cancel();
+      _startWaiting = false;
       unawaited(_start());
     }
     return KeyEventResult.handled;
@@ -308,6 +440,7 @@ class _TrailerPreviewCardState extends State<TrailerPreviewCard> {
         focusNode: _node,
         preview: preview,
         widenOnFocus: _eligible,
+        still: _still,
       ),
     );
   }

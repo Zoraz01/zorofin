@@ -1,3 +1,4 @@
+import 'rewind_screen.dart';
 import '../../phone/phone_live.dart' show LiveBrowseScreen;
 import 'guide_screen.dart';
 import 'dart:async';
@@ -43,7 +44,14 @@ enum Destination { home, movies, shows, live, requests, search, profile }
 /// with the mark, Home / Movies / TV Shows / Live TV, profile and search, over
 /// a stack of the current destination and any opened titles.
 class TvShell extends StatefulWidget {
-  const TvShell({super.key, required this.state, required this.catalog});
+  const TvShell({
+    super.key,
+    required this.state,
+    required this.catalog,
+    this.onRootBack,
+  });
+
+  final VoidCallback? onRootBack;
 
   final AppState state;
   final Catalog catalog;
@@ -85,6 +93,9 @@ class _TvShellState extends State<TvShell> {
   void initState() {
     super.initState();
     _extras.start();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.state.messageSource.value = _extras;
+    });
     widget.state.recommendations.addListener(_recommendationsChanged);
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _recommendationsChanged(),
@@ -104,6 +115,10 @@ class _TvShellState extends State<TvShell> {
     _together.removeListener(_togetherChanged);
     _together.dispose();
     _extras.removeListener(_extrasChanged);
+    final source = widget.state.messageSource;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (source.value == _extras) source.value = null;
+    });
     _extras.dispose();
     _bell.dispose();
     _header.dispose();
@@ -175,6 +190,21 @@ class _TvShellState extends State<TvShell> {
           builder: (_) => ExtrasScope(extras: _extras, child: page),
         ),
       );
+    }
+  }
+
+  Future<void> _openRewind() async {
+    final catalog = widget.catalog, year = _extras.rewind.year;
+    if (catalog is! JellyfinCatalog || year == null) return;
+    final extras = _extras;
+    if (extras.showingRewind) return;
+    extras.showingRewind = true;
+    try {
+      await _push(
+        RewindStoryScreen(catalog: catalog, extras: extras, year: year),
+      );
+    } finally {
+      extras.showingRewind = false;
     }
   }
 
@@ -321,11 +351,16 @@ class _TvShellState extends State<TvShell> {
       pickTogether:
           widget.catalog is JellyfinCatalog && _extras.features.pickTogether,
       extras: _extras.pluginExtras,
+      rewindTitle: widget.catalog is JellyfinCatalog && _extras.rewind.available
+          ? _extras.rewind.title
+          : null,
     );
     if (!mounted || choice == null) return;
     switch (choice) {
       case SwitchAccount(:final account):
         await _switchTo(account);
+      case AccountMenuPage.rewind:
+        _openRewind();
       case AccountMenuPage.calendar:
         _push(CalendarScreen(catalog: widget.catalog, onOpen: _openFromPage));
       case AccountMenuPage.catchUp:
@@ -506,6 +541,7 @@ class _TvShellState extends State<TvShell> {
       onPlay: _play,
       onAllChannels: () => _select(Destination.live),
       onBrowseCollections: _openCollections,
+      onOpenRewind: _openRewind,
       extras: _extras,
       revision: _revision,
     ),
@@ -576,14 +612,17 @@ class _TvShellState extends State<TvShell> {
                 _showNotifications ||
                 _path.isNotEmpty ||
                 _offTab ||
-                _contentFocused,
-            onBack: _showNotifications
-                ? _closeNotifications
-                : _path.isNotEmpty
-                ? _back
-                : _offTab
-                ? _goHome
-                : _focusTab,
+                _contentFocused ||
+                widget.onRootBack != null,
+            // A disabled action shadows the app-level BackIntent. Delegate
+            // explicitly when Home has no more local navigation to unwind.
+            onBack: () {
+              if (_showNotifications) return _closeNotifications();
+              if (_path.isNotEmpty) return _back();
+              if (_offTab) return _goHome();
+              if (_contentFocused) return _focusTab();
+              widget.onRootBack?.call();
+            },
           ),
         },
         child: ExtrasScope(

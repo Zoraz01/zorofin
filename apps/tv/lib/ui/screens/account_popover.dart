@@ -24,6 +24,7 @@ enum AccountMenuPage implements AccountMenuChoice {
   quickConnect,
   watchTogether,
   pickTogether,
+  rewind,
   settings,
 }
 
@@ -40,6 +41,7 @@ Future<AccountMenuChoice?> showAccountPopover(
   required bool watchTogether,
   bool pickTogether = false,
   PluginExtras extras = PluginExtras.none,
+  String? rewindTitle,
 }) => showGeneralDialog<AccountMenuChoice>(
   context: context,
   barrierDismissible: true,
@@ -57,6 +59,7 @@ Future<AccountMenuChoice?> showAccountPopover(
     watchTogether: watchTogether,
     pickTogether: pickTogether,
     extras: extras,
+    rewindTitle: rewindTitle,
   ),
 );
 
@@ -68,7 +71,11 @@ class _AccountPopover extends StatelessWidget {
     required this.watchTogether,
     required this.extras,
     this.pickTogether = false,
+    this.rewindTitle,
   });
+
+  /// "2026 Rewind" when the viewer has a Rewind to open.
+  final String? rewindTitle;
 
   /// The server offers Pick Together; this TV hosts.
   final bool pickTogether;
@@ -118,6 +125,12 @@ class _AccountPopover extends StatelessWidget {
           'Catch Up',
           Icons.view_list_rounded,
           () => pop(AccountMenuPage.catchUp),
+        ),
+      if (rewindTitle != null)
+        _MenuRow(
+          rewindTitle!,
+          Icons.auto_awesome_rounded,
+          () => pop(AccountMenuPage.rewind),
         ),
     ];
     return Stack(

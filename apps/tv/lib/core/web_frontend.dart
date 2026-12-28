@@ -4,6 +4,7 @@ import 'dart:async';
 import 'saved_connections.dart';
 import 'web_connections.dart';
 import 'requests.dart';
+import 'rewind.dart';
 import '../watch_together.dart';
 import 'package:http/http.dart' as http;
 import 'catalog.dart';
@@ -29,6 +30,7 @@ import 'preview_catalog.dart';
 import 'profile_spotlight.dart';
 import 'server_address.dart';
 import 'server_extras.dart';
+import 'display_messages.dart';
 import 'plugin_extras.dart';
 import 'viewer_settings.dart';
 
@@ -40,6 +42,7 @@ class WebFrontend {
     this.readLocal,
     this.writeLocal,
     this.onGroupChanged,
+    this.onDisplayMessage,
     this.onGroupCommand,
     this.playbackCapabilities,
     ConnectionVault? connectionVault,
@@ -56,11 +59,15 @@ class WebFrontend {
   final Future<bool> Function(String, String)? writeLocal;
   final void Function()? onGroupChanged;
   final Future<void> Function(String, int)? onGroupCommand;
+  final void Function(String, String)? onDisplayMessage;
+  DisplayConnection? _display;
   _Scope? _scope;
   int _generation = 0;
 
   void reset() {
     _generation++;
+    _display?.dispose();
+    _display = null;
     _scope?.group.dispose();
     _scope?.transport?.close();
     _scope = null;
@@ -197,7 +204,7 @@ class WebFrontend {
           deviceName: 'LG TV',
           version: const String.fromEnvironment(
             'ZOROFIN_VERSION',
-            defaultValue: '1.5.0',
+            defaultValue: '1.6.0',
           ),
         ),
       );
@@ -570,11 +577,60 @@ class WebFrontend {
           'liveTVAvailability': f.liveTVAvailability,
           'liveTvStreams': f.liveTvStreams,
           'pickTogether': f.pickTogether,
+          'rewind': f.rewind,
           'playbackReports': f.playbackReports,
           'calendar': s.pluginExtras.calendar,
           'catchUp': s.pluginExtras.catchUp,
           if (s.looksLoaded) 'looks': s.looks,
         };
+      case 'rewindState':
+      case 'rewindAction':
+      case 'rewindScreens':
+        if (client == null || !s.features.rewind) {
+          throw const ClientError(ClientErrorKind.forbidden);
+        }
+        if (method == 'rewindState') {
+          final state = await client.rewindState();
+          if (!state.available) return null;
+          return {
+            'year': state.year,
+            'invite': state.invite,
+            'preview': state.preview,
+          };
+        }
+        final year = p['year'];
+        if (year is! int || year < 2000 || year > 2200) {
+          throw const ClientError(ClientErrorKind.invalidResponse);
+        }
+        if (method == 'rewindAction') {
+          return client.rewindAction(p['action'] as String, year);
+        }
+        final story = await client.rewindScreens(year);
+        return [
+          for (final page in story.screens)
+            {
+              'kind': page.kind.name,
+              'kicker': page.kicker,
+              'big': page.big,
+              'unit': page.unit,
+              'lead': page.lead,
+              'value': page.value,
+              'sub': page.sub,
+              'tag': page.tag,
+              'items': [
+                for (final i in page.items)
+                  {'id': i.itemId, 'name': i.name, 'hours': i.hours},
+              ],
+              'months': [
+                for (final b in page.bars)
+                  {'name': b.name, 'hours': b.hours, 'peak': b.peak},
+              ],
+              'genres': [
+                for (final g in page.genres) '${g.name} ${g.percent}%',
+              ],
+              'facts': [for (final f in page.facts) '${f.label} · ${f.value}'],
+            },
+        ];
       case 'calendar':
         await s.loadViewerExtras();
         if (client == null || !s.pluginExtras.calendar) {
@@ -718,6 +774,26 @@ class WebFrontend {
         );
         _check(s, _generation);
         return reads.toJson();
+      case 'displayStart':
+        if (client?.session != null && _display == null && onDisplayMessage != null) {
+          _display = DisplayConnection(client!, (notice) {
+            if (identical(s, _scope)) {
+              onDisplayMessage?.call(notice?.header ?? '', notice?.text ?? '');
+            }
+          })..run();
+        }
+        return null;
+      case 'displayStop':
+        _display?.dispose();
+        _display = null;
+        return null;
+      case 'supportThread':
+        if (!s.features.support) return null;
+        return client!.supportThread(p['id'] as String);
+      case 'acknowledgeReply':
+        if (!s.features.support) return null;
+        await client!.acknowledgeReply(p['id'] as String, p['updatedAt'] as String);
+        return null;
       case 'supportReplies':
         if (!s.features.support) return [];
         return [
@@ -818,7 +894,7 @@ class WebFrontend {
           activity = (await client.requestActivity()).requests
               .where((v) => v.tmdbId == title.id && v.kind == kind)
               .firstOrNull;
-          if (activity != null) {
+          if (activity != null && !activity.isAvailableIn(title)) {
             download = (await client.requestQueue()).download(activity);
           }
         } catch (_) {}
@@ -836,7 +912,9 @@ class WebFrontend {
         }
         return {
           ...s.requestTitle(title),
-          'progressStatus': download?.label ?? activity?.statusLabel,
+          'progressStatus': activity?.isAvailableIn(title) == true
+              ? 'Available'
+              : download?.label ?? activity?.statusLabel,
           'downloadProgress': download?.progress?.isFinite == true
               ? download!.progress!.clamp(0, 100)
               : null,
@@ -878,9 +956,12 @@ class WebFrontend {
         try {
           queue = await client.requestQueue();
         } catch (_) {}
+        final resolved =
+            await queue?.resolveWarnings(page.requests, client.requestTitle) ??
+            page.requests;
         return {
           'items': [
-            for (final item in page.requests)
+            for (final item in resolved)
               {
                 'id': item.id,
                 'title': item.title,
@@ -1771,7 +1852,7 @@ class WebFrontend {
           deviceName: 'LG TV',
           version: const String.fromEnvironment(
             'ZOROFIN_VERSION',
-            defaultValue: '1.5.0',
+            defaultValue: '1.6.0',
           ),
         ),
         httpClient: network,

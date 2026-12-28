@@ -16,7 +16,7 @@ class ClientIdentity {
   const ClientIdentity({
     required this.deviceId,
     required this.deviceName,
-    this.version = '1.5.0',
+    this.version = '1.6.0',
   });
 
   final String deviceId;

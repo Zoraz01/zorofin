@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -49,6 +50,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(engine.dartExecutor.binaryMessenger, "org.zorofin.tv/platform")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "setPlaybackActive" -> {
+                        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
+                        result.success(null)
+                    }
                     "playbackCapabilities" -> {
                         try { result.success(PlaybackCapabilities.read(this)) }
                         catch (_: Exception) { result.success(emptyMap<String, Any>()) }

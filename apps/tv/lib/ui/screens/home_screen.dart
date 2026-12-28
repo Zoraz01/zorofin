@@ -1,3 +1,4 @@
+import 'rewind_screen.dart' show RewindHomeCard;
 import 'dart:async';
 
 import 'collections_screen.dart';
@@ -22,6 +23,7 @@ import '../widgets/focusable.dart';
 import '../widgets/home_rail_focus.dart';
 import '../widgets/live_score_view.dart';
 import '../widgets/media_card.dart';
+import '../widgets/preview_row.dart';
 import '../widgets/trailer_preview_card.dart';
 import '../widgets/section_title.dart';
 
@@ -37,9 +39,13 @@ class HomeScreen extends StatefulWidget {
     required this.onPlay,
     required this.onAllChannels,
     this.onBrowseCollections,
+    this.onOpenRewind,
     this.extras,
     this.revision = 0,
   });
+
+  /// Opens the viewer's Rewind from the January Home card.
+  final VoidCallback? onOpenRewind;
 
   final Catalog catalog;
   final ExtrasState? extras;
@@ -618,6 +624,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             onPlay: widget.onPlay,
           ),
         ),
+      if (widget.extras != null && widget.onOpenRewind != null)
+        ListenableBuilder(
+          listenable: widget.extras!,
+          builder: (_, _) => RewindHomeCard(
+            extras: widget.extras!,
+            open: widget.onOpenRewind!,
+          ),
+        ),
       if (_failure != null)
         StatusMessage(
           title: shelvesEmpty
@@ -838,6 +852,21 @@ class HomeRowShelf extends StatelessWidget {
     final hasGames = row.id == 'sports' && cards.any((c) => c.game != null);
     final height =
         cardHeight + 36 + 8 + (hasGames && prefs.showTitles ? 65 : 0);
+    Widget strip(ValueChanged<MediaItem>? focused) => ListView.separated(
+      scrollDirection: Axis.horizontal,
+      clipBehavior: Clip.none,
+      padding: const EdgeInsets.symmetric(
+        horizontal: Zoro.gutter,
+        vertical: 18,
+      ),
+      itemCount: cards.length,
+      findChildIndexCallback: (key) {
+        final index = cards.indexWhere((card) => ValueKey(card.id) == key);
+        return index < 0 ? null : index * 2;
+      },
+      separatorBuilder: (_, _) => const SizedBox(width: 28),
+      itemBuilder: (context, i) => _card(cards[i], prefs, focused),
+    );
     return HomeRailFocus(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -847,30 +876,24 @@ class HomeRowShelf extends StatelessWidget {
             child: SectionTitle(title ?? row.title),
           ),
           const SizedBox(height: 16),
-          SizedBox(
-            height: height,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              clipBehavior: Clip.none,
-              padding: const EdgeInsets.symmetric(
-                horizontal: Zoro.gutter,
-                vertical: 18,
-              ),
-              itemCount: cards.length,
-              findChildIndexCallback: (key) {
-                final index = cards.indexWhere(
-                  (card) => ValueKey(card.id) == key,
-                );
-                return index < 0 ? null : index * 2;
-              },
-              separatorBuilder: (_, _) => const SizedBox(width: 28),
-              itemBuilder: (context, i) => _card(cards[i], prefs),
-            ),
-          ),
+          // Apple TV previews rows made only of movie and show posters.
+          if (_previewRow(cards))
+            PreviewRow(
+              height: height,
+              captionHeight: prefs.showTitles ? 9 + 34 + 26 : 0,
+              builder: (context, focused) => strip(focused),
+            )
+          else
+            SizedBox(height: height, child: strip(null)),
         ],
       ),
     );
   }
+
+  bool _previewRow(List<HomeRowCard> cards) => cards.every(
+    (c) =>
+        !_landscape(c) && (c.item.type == 'Movie' || c.item.type == 'Series'),
+  );
 
   /// Live and episode rows use wide cards; movies and shows use posters.
   bool _landscape(HomeRowCard card) =>
@@ -890,7 +913,11 @@ class HomeRowShelf extends StatelessWidget {
     return homeCardLabel(card, row.id);
   }
 
-  Widget _card(HomeRowCard card, DevicePreferences prefs) {
+  Widget _card(
+    HomeRowCard card,
+    DevicePreferences prefs, [
+    ValueChanged<MediaItem>? focused,
+  ]) {
     final landscape = _landscape(card);
     if (row.id == 'sports' && card.game != null) {
       return HomeGameCard(
@@ -920,6 +947,7 @@ class HomeRowShelf extends StatelessWidget {
               catalog: catalog,
               formats: card.qualityBadges,
               caption: _caption(card),
+              onFocus: focused == null ? null : () => focused(card.item),
               onPressed: () => onOpen(card.item),
             ),
     );
@@ -1040,6 +1068,7 @@ class _LiveEventCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final channel = event.channel;
     return Focusable(
+      centerInRow: true,
       onPressed: onPressed,
       semanticLabel:
           '${event.title}${event.score == null ? '' : ', ${event.score!.text}'}${event.favoriteTeam ? ', favorite team' : ''}, live on ${channel.name}, ${clockLabel(event.start)} to ${clockLabel(event.end)}. Open channel.',

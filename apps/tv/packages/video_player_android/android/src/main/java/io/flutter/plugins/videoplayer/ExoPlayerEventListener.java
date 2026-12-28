@@ -87,9 +87,29 @@ public abstract class ExoPlayerEventListener implements Player.Listener {
     }
   }
 
+  // Zorofin: Flutter tracks buffering separately from play intent. ExoPlayer
+  // stops rendering during a stall even when the viewer never pressed pause.
+  // Read the combined state so that pausing *during* a stall is also reported.
+  private boolean playbackActive;
+
   @Override
-  public void onIsPlayingChanged(boolean isPlaying) {
-    events.onIsPlayingStateUpdate(isPlaying);
+  public void onEvents(@NonNull Player player, @NonNull Player.Events changes) {
+    if (!changes.containsAny(
+        Player.EVENT_PLAYBACK_STATE_CHANGED,
+        Player.EVENT_PLAY_WHEN_READY_CHANGED,
+        Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
+        Player.EVENT_IS_PLAYING_CHANGED)) {
+      return;
+    }
+    boolean active =
+        player.isPlaying()
+            || (player.getPlaybackState() == Player.STATE_BUFFERING
+                && player.getPlayWhenReady()
+                && player.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE);
+    if (active != playbackActive) {
+      playbackActive = active;
+      events.onIsPlayingStateUpdate(active);
+    }
   }
 
   @Override

@@ -35,6 +35,33 @@ final requestPreviewTitles = [
     ),
 ];
 
+/// Fictional genres, studios and networks for the app preview.
+const requestPreviewTiles = RequestBrowseTiles(
+  movieGenres: [
+    RequestGenreTile(1, 'Action'),
+    RequestGenreTile(2, 'Adventure'),
+    RequestGenreTile(3, 'Animation'),
+    RequestGenreTile(4, 'Comedy'),
+    RequestGenreTile(5, 'Drama'),
+  ],
+  tvGenres: [
+    RequestGenreTile(20, 'Comedy'),
+    RequestGenreTile(21, 'Crime'),
+    RequestGenreTile(22, 'Documentary'),
+    RequestGenreTile(23, 'Drama'),
+  ],
+  studios: [
+    RequestCompanyTile(40, 'Northbound Pictures'),
+    RequestCompanyTile(41, 'Tideline Studios'),
+    RequestCompanyTile(42, 'Open Water Films'),
+  ],
+  networks: [
+    RequestCompanyTile(60, 'City Stories TV'),
+    RequestCompanyTile(61, 'Wild Blue Network'),
+    RequestCompanyTile(62, 'Orbital'),
+  ],
+);
+
 String requestErrorMessage(Object error) => switch (error) {
   RequestFailure f => f.message,
   ClientError e => e.message,
@@ -59,7 +86,8 @@ class RequestsScreenState extends State<RequestsScreen> {
     ('trending', 'Trending'),
     ('movies', 'Movies'),
     ('tv', 'TV shows'),
-    ('upcoming', 'Coming soon'),
+    ('upcoming', 'Coming soon to theaters'),
+    ('tvUpcoming', 'Coming soon on TV'),
   ];
   static const _filters = [
     ('all', 'All statuses'),
@@ -71,6 +99,9 @@ class RequestsScreenState extends State<RequestsScreen> {
 
   final _query = TextEditingController();
   final _top = ScrollController();
+
+  /// The selected sort on a browse page, focused when the page opens.
+  final _browseFocus = FocusNode(debugLabel: 'Requests browse sort');
   String _category = 'discover';
   bool _mine = true;
   String _filter = 'all';
@@ -83,6 +114,11 @@ class RequestsScreenState extends State<RequestsScreen> {
   List<RequestActivityItem> _personal = [];
   RequestQueue? _personalQueue;
   List<RequestJournalEntry> _pending = [];
+  RequestBrowseTiles? _tiles;
+  RequestBrowseTarget? _browse;
+
+  /// Hide available titles on a browse page; null follows Display settings.
+  bool? _browseHide;
   String? _error;
   bool _loading = false;
   int _load = 0;
@@ -93,6 +129,11 @@ class RequestsScreenState extends State<RequestsScreen> {
   String get _text => _query.text.trim();
   bool get _activityMode => _category == 'activity' && _text.isEmpty;
   bool get _discoveryMode => _category == 'discover' && _text.isEmpty;
+  bool get _browseMode =>
+      _category == 'browse' && _browse != null && _text.isEmpty;
+  bool get _hideAvailable => _browseMode && _browseHide != null
+      ? _browseHide!
+      : Preferences.valueOf(context).hideAvailableRequests;
 
   @override
   void initState() {
@@ -111,6 +152,7 @@ class RequestsScreenState extends State<RequestsScreen> {
     _refresh?.cancel();
     _query.dispose();
     _top.dispose();
+    _browseFocus.dispose();
     super.dispose();
   }
 
@@ -145,16 +187,48 @@ class RequestsScreenState extends State<RequestsScreen> {
     });
   }
 
-  List<RequestTitle> _visible(List<RequestTitle> titles) =>
-      Preferences.valueOf(context).hideAvailableRequests
+  List<RequestTitle> _visible(List<RequestTitle> titles) => _hideAvailable
       ? titles.where((t) => t.mediaInfo?.status != 5).toList()
       : titles;
+
+  /// Opens a genre, studio or network page.
+  void _openBrowse(RequestBrowseTarget target) {
+    _query.clear();
+    if (_top.hasClients) _top.jumpTo(0);
+    _set(() {
+      _category = 'browse';
+      _browse = target;
+      _browseHide = null;
+    });
+    // A pointer tap focuses the old tile first, which may start a scroll
+    // toward where it was; start the page at its header instead.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_browseMode) return;
+      if (_top.hasClients) _top.jumpTo(0);
+      _browseFocus.requestFocus();
+    });
+  }
+
+  void _closeBrowse() => _set(() => _category = 'discover');
+
+  /// Loads the tile rows once; Discover keeps its old rows when they fail.
+  Future<void> _loadTiles() async {
+    final client = _extras.catalog.client;
+    if (_tiles != null || client == null || !_extras.features.requestsBrowse) {
+      return;
+    }
+    try {
+      final tiles = await client.requestBrowseTiles();
+      if (mounted) setState(() => _tiles = tiles);
+    } catch (_) {}
+  }
 
   Future<void> _reload({bool quiet = false}) async {
     final load = ++_load;
     if (_extras.isPreview) {
       setState(() {
         _titles = requestPreviewTitles;
+        _tiles = requestPreviewTiles;
         _discovery = [
           for (final s in RequestDiscoverySection.values)
             RequestDiscoveryRow(s, requestPreviewTitles),
@@ -168,6 +242,7 @@ class RequestsScreenState extends State<RequestsScreen> {
     if (client == null || service == null || !_extras.requestsEnabled) return;
     final activityMode = _activityMode;
     final discoveryMode = _discoveryMode;
+    final browse = _browseMode ? _browse : null;
     final category = _category == 'activity' || _category == 'discover'
         ? 'trending'
         : _category;
@@ -188,6 +263,7 @@ class RequestsScreenState extends State<RequestsScreen> {
         throw RequestFailure.unavailable;
       }
       final pending = service.journal.entries();
+      if (discoveryMode) unawaited(_loadTiles());
       if (discoveryMode) {
         final personal = client
             .requestActivity()
@@ -212,14 +288,18 @@ class RequestsScreenState extends State<RequestsScreen> {
             queue = await client.requestQueue();
           } catch (_) {}
         }
+        final preview = (mine?.requests ?? const <RequestActivityItem>[])
+            .where((r) => r.kind != null && r.tmdbId != null)
+            .take(3)
+            .toList();
+        final resolved =
+            await queue?.resolveWarnings(preview, client.requestTitle) ??
+            preview;
         if (!mounted || load != _load) return;
         setState(() {
           _discovery = rows;
           _totalPages = 1;
-          _personal = [
-            for (final r in mine?.requests ?? const <RequestActivityItem>[])
-              if (r.kind != null && r.tmdbId != null) r,
-          ];
+          _personal = resolved;
           _personalQueue = queue;
         });
       } else if (activityMode) {
@@ -232,18 +312,26 @@ class RequestsScreenState extends State<RequestsScreen> {
         try {
           queue = await client.requestQueue();
         } catch (_) {}
+        final resolved =
+            await queue?.resolveWarnings(
+              result.requests,
+              client.requestTitle,
+            ) ??
+            result.requests;
         if (!mounted || load != _load) return;
         setState(() {
-          _activity = result.requests;
+          _activity = resolved;
           _queue = queue;
           _totalPages = (result.totalPages ?? 1).clamp(1, 500);
         });
       } else {
-        final result = await client.requestTitles(
-          category: category,
-          query: query,
-          page: page,
-        );
+        final result = browse != null
+            ? await client.requestCatalog(browse, page: page)
+            : await client.requestTitles(
+                category: category,
+                query: query,
+                page: page,
+              );
         if (!mounted || load != _load) return;
         final seen = <String>{};
         setState(() {
@@ -365,7 +453,9 @@ class RequestsScreenState extends State<RequestsScreen> {
             ],
           ),
         ),
-        if (!_discoveryMode && !_activityMode && _text.isEmpty)
+        if (_browseMode)
+          _browseHeader(_browse!)
+        else if (!_discoveryMode && !_activityMode && _text.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Text(
@@ -408,10 +498,18 @@ class RequestsScreenState extends State<RequestsScreen> {
           ),
       ]);
     }
-    return ListView(
-      controller: _top,
-      padding: const EdgeInsets.fromLTRB(Zoro.gutter, 20, Zoro.gutter, 48),
-      children: children,
+    return Actions(
+      actions: {
+        BackIntent: ConditionalBackAction(
+          canHandle: () => _browseMode,
+          onBack: _closeBrowse,
+        ),
+      },
+      child: ListView(
+        controller: _top,
+        padding: const EdgeInsets.fromLTRB(Zoro.gutter, 20, Zoro.gutter, 48),
+        children: children,
+      ),
     );
   }
 
@@ -428,7 +526,11 @@ class RequestsScreenState extends State<RequestsScreen> {
         title: _activityMode ? 'No requests here yet' : 'No titles found',
         detail: _activityMode
             ? 'Request a title to follow its progress here.'
-            : Preferences.valueOf(context).hideAvailableRequests
+            : _browseMode && _hideAvailable
+            ? 'Try the next page, or turn off Hide available.'
+            : _browseMode
+            ? 'Try another sort.'
+            : _hideAvailable
             ? 'Try the next page, or turn off Hide available titles in Display settings.'
             : 'Try another title or browse a different section.',
       ),
@@ -580,7 +682,7 @@ class RequestsScreenState extends State<RequestsScreen> {
               _ActivityRow(
                 item: item,
                 compact: true,
-                detail: _personalQueue?.label(item),
+                detail: _personalQueue?.label(item, compact: true),
                 onPressed: () => _openTitle(item.kind!, item.tmdbId!),
               ),
           ],
@@ -591,7 +693,7 @@ class RequestsScreenState extends State<RequestsScreen> {
   }
 
   List<Widget> _discoveryRows() => [
-    for (final row in _discovery)
+    for (final row in _discovery) ...[
       if (row.failed || _visible(row.titles).isNotEmpty)
         FocusTraversalGroup(
           child: Padding(
@@ -616,6 +718,7 @@ class RequestsScreenState extends State<RequestsScreen> {
                             RequestDiscoverySection.movies => 'movies',
                             RequestDiscoverySection.tv => 'tv',
                             RequestDiscoverySection.upcoming => 'upcoming',
+                            RequestDiscoverySection.tvUpcoming => 'tvUpcoming',
                             _ => 'trending',
                           },
                         ),
@@ -652,7 +755,147 @@ class RequestsScreenState extends State<RequestsScreen> {
             ),
           ),
         ),
+      ..._browseRows(after: row.section),
+    ],
   ];
+
+  /// Genres and studios follow Popular movies; genres and networks follow
+  /// Popular TV shows.
+  List<Widget> _browseRows({required RequestDiscoverySection after}) {
+    final tiles = _tiles;
+    if (tiles == null) return const [];
+    return switch (after) {
+      RequestDiscoverySection.movies => [
+        _tileRow('Movie genres', [
+          for (final g in tiles.movieGenres)
+            _GenreTile(
+              tile: g,
+              onPressed: () =>
+                  _openBrowse(RequestBrowseTarget.genre(g, RequestKind.movie)),
+            ),
+        ]),
+        _tileRow('Studios', [
+          for (final c in tiles.studios)
+            _CompanyTile(
+              tile: c,
+              onPressed: () => _openBrowse(RequestBrowseTarget.studio(c)),
+            ),
+        ]),
+      ],
+      RequestDiscoverySection.tv => [
+        _tileRow('TV genres', [
+          for (final g in tiles.tvGenres)
+            _GenreTile(
+              tile: g,
+              onPressed: () =>
+                  _openBrowse(RequestBrowseTarget.genre(g, RequestKind.tv)),
+            ),
+        ]),
+        _tileRow('Networks', [
+          for (final c in tiles.networks)
+            _CompanyTile(
+              tile: c,
+              onPressed: () => _openBrowse(RequestBrowseTarget.network(c)),
+            ),
+        ]),
+      ],
+      _ => const [],
+    };
+  }
+
+  Widget _tileRow(String title, List<Widget> tiles) {
+    if (tiles.isEmpty) return const SizedBox.shrink();
+    return FocusTraversalGroup(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 36),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: Zoro.font(28, weight: FontWeight.w700)),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: _GenreTile.height,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
+                itemCount: tiles.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 24),
+                itemBuilder: (_, i) => tiles[i],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Genre, studio or network page header: logo or name, kicker, sort and
+  /// Hide available.
+  Widget _browseHeader(RequestBrowseTarget target) {
+    final logo = target.isGenre ? null : RequestArtwork.logo(target.logoPath);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: FocusTraversalGroup(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            CircleIconButton(
+              icon: Icons.arrow_back_rounded,
+              label: 'Back to Discover',
+              onPressed: _closeBrowse,
+            ),
+            const SizedBox(width: 20),
+            if (!target.isGenre) ...[
+              _LogoBox(url: logo, name: target.name, width: 150, height: 84),
+              const SizedBox(width: 20),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    target.kicker.toUpperCase(),
+                    style: Zoro.font(
+                      16,
+                      weight: FontWeight.w600,
+                      color: Zoro.jade,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    target.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Zoro.font(34, weight: FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
+            for (final sort in RequestBrowseSort.values) ...[
+              ZoroButton(
+                label: sort.title,
+                white: sort == target.sort,
+                focusNode: sort == target.sort ? _browseFocus : null,
+                onPressed: () {
+                  if (sort != target.sort) {
+                    _set(() => _browse = target.sorted(sort));
+                  }
+                },
+              ),
+              const SizedBox(width: 12),
+            ],
+            ZoroButton(
+              label: 'Hide available',
+              icon: _hideAvailable
+                  ? Icons.check_circle_rounded
+                  : Icons.circle_outlined,
+              onPressed: () => setState(() => _browseHide = !_hideAvailable),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _grid() => FocusTraversalGroup(
     child: Wrap(
@@ -761,6 +1004,7 @@ class _RequestCard extends StatelessWidget {
       title.kind == RequestKind.tv ? 'TV show' : 'Movie',
     ].where((s) => s.isNotEmpty).join(' · ');
     return Focusable(
+      centerInRow: true,
       onPressed: onPressed,
       semanticLabel: '${title.displayTitle}, ${title.status()}',
       builder: (context, focused) => SizedBox(
@@ -888,6 +1132,157 @@ class _ActivityRow extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A 16:9 genre tile: a dimmed backdrop with the name on top.
+class _GenreTile extends StatelessWidget {
+  const _GenreTile({required this.tile, required this.onPressed});
+
+  final RequestGenreTile tile;
+  final VoidCallback onPressed;
+
+  static const width = 320.0;
+  static const height = width * 9 / 16;
+
+  @override
+  Widget build(BuildContext context) {
+    final url = RequestArtwork.backdrop(tile.backdropPath);
+    return Focusable(
+      onPressed: onPressed,
+      semanticLabel: tile.name,
+      builder: (context, focused) => AnimatedScale(
+        scale: Zoro.lift(context, focused, 1.045),
+        duration: Zoro.focusDuration,
+        child: Container(
+          width: width,
+          height: height,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: Zoro.panel,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: focused ? Zoro.text : Colors.transparent,
+              width: 4,
+            ),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ExcludeSemantics(
+                child: url == null
+                    ? PreviewArtwork(
+                        title: tile.name,
+                        seed: tile.name,
+                        showTitle: false,
+                      )
+                    : Image.network(
+                        url.toString(),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => PreviewArtwork(
+                          title: tile.name,
+                          seed: tile.name,
+                          showTitle: false,
+                        ),
+                      ),
+              ),
+              const ColoredBox(color: Color(0x800C0F11)),
+              Positioned(
+                left: 18,
+                right: 18,
+                bottom: 14,
+                child: Text(
+                  tile.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Zoro.font(28, weight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A studio or network tile: a white logo on a dark panel, or the name.
+class _CompanyTile extends StatelessWidget {
+  const _CompanyTile({required this.tile, required this.onPressed});
+
+  final RequestCompanyTile tile;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Focusable(
+    onPressed: onPressed,
+    semanticLabel: tile.name,
+    builder: (context, focused) => AnimatedScale(
+      scale: Zoro.lift(context, focused, 1.045),
+      duration: Zoro.focusDuration,
+      child: _LogoBox(
+        url: RequestArtwork.logo(tile.logoPath),
+        name: tile.name,
+        width: _GenreTile.width,
+        height: _GenreTile.height,
+        focused: focused,
+      ),
+    ),
+  );
+}
+
+class _LogoBox extends StatelessWidget {
+  const _LogoBox({
+    required this.url,
+    required this.name,
+    required this.width,
+    required this.height,
+    this.focused = false,
+  });
+
+  final Uri? url;
+  final String name;
+  final double width;
+  final double height;
+  final bool focused;
+
+  @override
+  Widget build(BuildContext context) {
+    final fallback = Center(
+      child: Text(
+        name,
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: Zoro.font(height > 100 ? 26 : 18, weight: FontWeight.w700),
+      ),
+    );
+    final source = url;
+    return Container(
+      width: width,
+      height: height,
+      padding: EdgeInsets.symmetric(
+        horizontal: width * 0.16,
+        vertical: height * 0.22,
+      ),
+      decoration: BoxDecoration(
+        color: Zoro.panel,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: focused ? Zoro.text : Colors.transparent,
+          width: 4,
+        ),
+      ),
+      child: ExcludeSemantics(
+        child: source == null
+            ? fallback
+            : Image.network(
+                source.toString(),
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => fallback,
+              ),
       ),
     );
   }

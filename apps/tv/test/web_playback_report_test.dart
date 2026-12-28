@@ -30,7 +30,7 @@ WebFrontend frontend(
       return json({
         'PlaySessionId': 'same-server-generated-id',
         'MediaSources': [
-          {'Id': 'source', 'SupportsDirectPlay': true},
+          {'Id': 'source', 'SupportsDirectPlay': true, 'Bitrate': 18700000},
         ],
       });
     }
@@ -68,6 +68,31 @@ Map<String, Object> stopped(String key, [int ticks = 3600000000]) => {
 };
 
 void main() {
+  test(
+    'LG keeps the source until nine seconds of continuous buffering',
+    () async {
+      final app = frontend([], (_) async => http.Response('', 204));
+      addTearDown(app.reset);
+      await signIn(app);
+      final key = await prepare(app);
+      for (var t = 0; t <= 19; t++) {
+        final decision =
+            await app.call('adaptQuality', {
+                  'key': key,
+                  'now': t,
+                  'position': 30,
+                  'enabled': true,
+                  'ready': true,
+                  'paused': false,
+                  'seeking': false,
+                  'buffering': t > 10,
+                })
+                as Map;
+        expect(decision['bitrate'], t == 19 ? 12000000 : null, reason: 't=$t');
+      }
+    },
+  );
+
   test(
     'failed completion remains retryable with its original final position',
     () async {

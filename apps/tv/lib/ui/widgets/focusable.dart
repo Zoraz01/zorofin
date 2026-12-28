@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/preferences.dart';
 import '../theme.dart';
 
 /// A remote-friendly control: D-pad focus, OK/Enter to activate, and Magic
@@ -15,6 +16,9 @@ class Focusable extends StatefulWidget {
     this.focusNode,
     this.onFocus,
     this.semanticLabel,
+    this.centerInRow = false,
+    this.onLongPress,
+    this.focusOnPointer = true,
   });
 
   final VoidCallback onPressed;
@@ -23,6 +27,9 @@ class Focusable extends StatefulWidget {
   final FocusNode? focusNode;
   final VoidCallback? onFocus;
   final String? semanticLabel;
+  final bool centerInRow;
+  final VoidCallback? onLongPress;
+  final bool focusOnPointer;
 
   @override
   State<Focusable> createState() => _FocusableState();
@@ -32,6 +39,7 @@ class _FocusableState extends State<Focusable> {
   FocusNode? _own;
   FocusNode get _node => widget.focusNode ?? (_own ??= FocusNode());
   bool _focused = false;
+  bool _pointerFocus = false;
 
   @override
   void dispose() {
@@ -39,12 +47,29 @@ class _FocusableState extends State<Focusable> {
     super.dispose();
   }
 
+  // Focus traversal also scrolls to the nearest edge. Wait for that layout
+  // before centering, and ignore callbacks from cards the user has passed.
+  void _revealSelection() {
+    final center = widget.centerInRow && !_pointerFocus;
+    _pointerFocus = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_node.hasFocus) return;
+      final reduced = Preferences.valueOf(context).reduceMotion ||
+          MediaQuery.disableAnimationsOf(context);
+      final duration = reduced ? Duration.zero : Zoro.focusDuration;
+      // The all-ancestor reveal already centers the row when clipped.
+      if (!_revealIfClipped(duration) && center) {
+        centerRowCard(context, duration);
+      }
+    });
+  }
+
   /// Avoid recentering an already visible control on every remote press.
   /// This also checks outer viewports: a card can be visible in its horizontal
   /// shelf while that entire shelf is clipped by the vertical Home list.
-  void _revealIfClipped() {
+  bool _revealIfClipped(Duration duration) {
     final target = context.findRenderObject();
-    if (target == null || !target.attached) return;
+    if (target == null || !target.attached) return false;
     for (
       var ancestor = target.parent;
       ancestor != null;
@@ -67,11 +92,13 @@ class _FocusableState extends State<Focusable> {
       Scrollable.ensureVisible(
         context,
         alignment: 0.5,
-        duration: Zoro.focusDuration,
+        duration: duration,
+        curve: Curves.easeOut,
         alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
       );
-      return;
+      return true;
     }
+    return false;
   }
 
   @override
@@ -92,18 +119,23 @@ class _FocusableState extends State<Focusable> {
           ),
         },
         onShowHoverHighlight: (hovering) {
-          if (hovering && !_node.hasFocus) _node.requestFocus();
+          if (widget.focusOnPointer && hovering && !_node.hasFocus) {
+            _pointerFocus = true;
+            _node.requestFocus();
+          }
         },
         onFocusChange: (value) {
           setState(() => _focused = value);
           if (value) {
             widget.onFocus?.call();
-            _revealIfClipped();
+            _revealSelection();
           }
         },
         child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPress: widget.onLongPress,
           onTap: () {
-            _node.requestFocus();
+            if (widget.focusOnPointer) _node.requestFocus();
             widget.onPressed();
           },
           child: widget.builder(context, _focused),
@@ -111,6 +143,26 @@ class _FocusableState extends State<Focusable> {
       ),
     );
   }
+}
+
+/// Only move the horizontal viewport. A visible parent page, a vertical
+/// grid or a non-scrollable row must stay where the viewer left it.
+void centerRowCard(BuildContext context, Duration duration) {
+  final row = Scrollable.maybeOf(context, axis: Axis.horizontal);
+  final target = context.findRenderObject();
+  if (row == null ||
+      !row.position.hasContentDimensions ||
+      target is! RenderBox ||
+      !target.attached ||
+      !target.hasSize) {
+    return;
+  }
+  row.position.ensureVisible(
+    target,
+    alignment: 0.5,
+    duration: duration,
+    curve: Curves.easeOut,
+  );
 }
 
 /// Capsule button matching the Apple `ZoroButtonStyle`: white (Home hero

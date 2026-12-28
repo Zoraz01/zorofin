@@ -243,6 +243,13 @@ class _PhoneProfileScreenState extends State<PhoneProfileScreen> {
             ),
           ),
         ),
+      if (catalog case final JellyfinCatalog jellyfin
+          when extras.rewind.available && extras.rewind.title != null)
+        _Row(
+          extras.rewind.title!,
+          Icons.auto_awesome_rounded,
+          () => openPhoneRewind(scope, jellyfin),
+        ),
       if (catalog.isPreview || together.canJoin)
         _Row(
           'Watch Together',

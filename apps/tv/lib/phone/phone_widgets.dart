@@ -6,6 +6,7 @@ import '../core/media_quality.dart';
 import '../core/models.dart';
 import '../core/preferences.dart';
 import '../ui/player/player_panels.dart' show clockLabel;
+import '../ui/widgets/focusable.dart' show Focusable;
 import '../ui/widgets/live_score_view.dart';
 import '../ui/screens/home_screen.dart' show LiveEventArtworkView;
 import '../ui/theme.dart';
@@ -542,18 +543,25 @@ class PhoneCard extends StatelessWidget {
         ],
       ],
     );
-    return Semantics(
-      button: true,
-      label: item.isEpisode
+    // Only keyboard/D-pad traversal moves the shelf. Taps, long presses
+    // and swipes keep their original targets and scroll position.
+    return Focusable(
+      centerInRow: width != null,
+      focusOnPointer: false,
+      onPressed: onPressed,
+      onLongPress: onLongPress,
+      semanticLabel: item.isEpisode
           ? '${item.displayTitle}, ${item.episodeLabel}'
           : item.name,
-      excludeSemantics: true,
-      child: SizedBox(
-        width: width,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onPressed,
-          onLongPress: onLongPress,
+      builder: (context, focused) => ExcludeSemantics(
+        child: Container(
+          width: width,
+          foregroundDecoration: focused
+              ? BoxDecoration(
+                  borderRadius: BorderRadius.circular(Phone.radius),
+                  border: Border.all(color: Colors.white, width: 2),
+                )
+              : null,
           child: card,
         ),
       ),

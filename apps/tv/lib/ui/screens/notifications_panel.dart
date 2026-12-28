@@ -275,6 +275,7 @@ class _NotificationInboxState extends State<NotificationInbox> {
   }
 
   Widget _replyRow(SupportReply reply) => _ReplyRow(
+    extras: _extras,
     key: ValueKey('reply-row-${reply.notificationKey}'),
     reply: reply,
     onSeen: () {
@@ -339,7 +340,13 @@ class _NotificationInboxState extends State<NotificationInbox> {
 }
 
 class _ReplyRow extends StatefulWidget {
-  const _ReplyRow({super.key, required this.reply, required this.onSeen});
+  final ExtrasState extras;
+  const _ReplyRow({
+    super.key,
+    required this.extras,
+    required this.reply,
+    required this.onSeen,
+  });
 
   final SupportReply reply;
   final Future<void> Function() onSeen;
@@ -359,6 +366,10 @@ class _ReplyRowState extends State<_ReplyRow> {
       label:
           '${reply.sourceLabel}, ${media?.isNotEmpty == true ? media : reply.issueType}. ${reply.message}',
       onPressed: () {
+        if (reply.ticketId != null) {
+          unawaited(widget.extras.openBanner(reply));
+          return;
+        }
         setState(() => _expanded = !_expanded);
         unawaited(widget.onSeen());
       },

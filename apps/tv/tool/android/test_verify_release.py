@@ -1,13 +1,15 @@
 """Artifact contract regressions; execution belongs to the validation chat/CI."""
 
+import tempfile
 import unittest
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from verify_release import ANDROID, EXPECTED_SIGNER, check_aab_signer, check_apk_signer, check_manifest
+from verify_release import ANDROID, EXPECTED_SIGNER, app_version, check_aab_signer, check_apk_signer, check_manifest
 
 
-MANIFEST = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-  package="org.zorofin.tv" android:versionCode="155" android:versionName="1.4.0">
+MANIFEST = f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  package="org.zorofin.tv" android:versionCode="155" android:versionName="{app_version()}">
   <uses-feature android:name="android.software.leanback" android:required="true"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <application android:allowBackup="false" android:banner="@drawable/tv_banner">
@@ -22,6 +24,23 @@ MANIFEST = '''<manifest xmlns:android="http://schemas.android.com/apk/res/androi
 
 
 class ManifestTests(unittest.TestCase):
+    def test_manifest_uses_app_version_and_rejects_stale_override(self):
+        result = check_manifest(MANIFEST, 155, "google-play-tv")
+        self.assertEqual(result["versionName"], app_version())
+        stale = MANIFEST.replace(app_version(), "1.4.0")
+        with self.assertRaisesRegex(ValueError, "Wrong versionName"):
+            check_manifest(stale, 155, "google-play-tv")
+
+    def test_version_parser_rejects_missing_malformed_or_duplicate_versions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pubspec = Path(folder) / "pubspec.yaml"
+            pubspec.write_text("name: example\nversion: 1.6.0+321\n")
+            self.assertEqual(app_version(pubspec), "1.6.0")
+            for invalid in ("", "version: 1.6+321", "version: 1.6.0+321\nversion: 1.7.0+322"):
+                pubspec.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    app_version(pubspec)
+
     def test_play_bundle_is_tv_only(self):
         result = check_manifest(MANIFEST, 155, "google-play-tv")
         self.assertTrue(result["leanbackRequired"])

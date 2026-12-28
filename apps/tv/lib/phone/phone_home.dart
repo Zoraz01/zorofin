@@ -1,3 +1,4 @@
+import '../ui/screens/rewind_screen.dart' show RewindHomeCard;
 import 'dart:async';
 
 import '../ui/screens/collections_screen.dart';
@@ -608,6 +609,16 @@ class _PhoneHomeScreenState extends State<PhoneHomeScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: Phone.gutter),
           child: PhoneHero(item: hero),
+        ),
+      if (_catalog case final JellyfinCatalog jellyfin)
+        ListenableBuilder(
+          listenable: scope.extras,
+          builder: (_, _) => RewindHomeCard(
+            extras: scope.extras,
+            phone: true,
+            button: phoneRewindButton,
+            open: () => openPhoneRewind(scope, jellyfin),
+          ),
         ),
       if (_failure != null)
         PhoneStatus(

@@ -335,6 +335,7 @@ class RequestActivityItem {
     this.requestedBy,
     this.isComingSoon,
     this.isOrphaned,
+    this.is4k,
   });
 
   factory RequestActivityItem.fromJson(Map<String, dynamic> json) =>
@@ -349,6 +350,7 @@ class RequestActivityItem {
         requestedBy: _string(json['requestedBy']),
         isComingSoon: _bool(json['isComingSoon']),
         isOrphaned: _bool(json['isOrphaned']),
+        is4k: _bool(json['is4k']),
       );
 
   final int id;
@@ -361,8 +363,33 @@ class RequestActivityItem {
   final String? requestedBy;
   final bool? isComingSoon;
   final bool? isOrphaned;
+  final bool? is4k;
 
   RequestKind? get kind => RequestKind.parse(type);
+
+  // Some activity proxies omit quality. The receipt also scopes TV seasons.
+  bool isAvailableIn(RequestTitle? detail) {
+    if (statusLabel == 'Available') return true;
+    if (!const [2, 5].contains(requestStatus) ||
+        detail == null ||
+        id <= 0 ||
+        kind == null ||
+        kind != detail.kind ||
+        tmdbId != detail.id) {
+      return false;
+    }
+    final receipt = detail.mediaInfo?.requests
+        ?.where((r) => r.id == id)
+        .firstOrNull;
+    final quality = receipt?.is4k ?? is4k;
+    if (quality == null || (is4k != null && quality != is4k)) return false;
+    if (receipt != null) {
+      return const [2, 5].contains(receipt.status) &&
+          RequestAvailabilityNotice.isAvailable(detail, receipt, is4K: quality);
+    }
+    return (quality ? detail.mediaInfo?.status4k : detail.mediaInfo?.status) ==
+        5;
+  }
 
   String get statusLabel {
     if (requestStatus == 1) return 'Pending approval';
@@ -405,13 +432,16 @@ class RequestDownload {
   final double? progress;
   final String? status;
 
+  bool get needsAttention {
+    final text = (status ?? '').toLowerCase();
+    return text.contains('error') ||
+        text.contains('warning') ||
+        text.contains('failed');
+  }
+
   String get label {
     final text = (status ?? '').toLowerCase();
-    if (text.contains('error') ||
-        text.contains('warning') ||
-        text.contains('failed')) {
-      return 'Download needs attention';
-    }
+    if (needsAttention) return 'Download needs attention';
     if (text.contains('import') || (progress ?? 0) >= 100) {
       return 'Adding to library';
     }
@@ -426,9 +456,65 @@ class RequestDownload {
 }
 
 class RequestQueue {
-  String? label(RequestActivityItem item) => download(item)?.label;
+  String? label(RequestActivityItem item, {bool compact = false}) {
+    final transfer = download(item);
+    // Older proxies can only report a series-wide warning. Activity keeps it.
+    if (compact &&
+        item.kind == RequestKind.tv &&
+        item.statusLabel == 'Partly available' &&
+        transfer?.status?.toLowerCase() == 'warning') {
+      return item.statusLabel;
+    }
+    return transfer?.label;
+  }
+
   const RequestQueue(this.items);
   final List<RequestDownload> items;
+
+  /// Some proxies only provide a title-wide warning. Resolve affected rows
+  /// against their own receipts, using at most four lookups per visible page.
+  Future<List<RequestActivityItem>> resolveWarnings(
+    Iterable<RequestActivityItem> rows,
+    Future<RequestTitle> Function(RequestKind, int) lookup,
+  ) async {
+    final details = <(RequestKind, int), Future<RequestTitle?>>{};
+    Future<RequestTitle?> read(RequestKind kind, int id) async {
+      try {
+        return await lookup(kind, id).timeout(const Duration(seconds: 3));
+      } catch (_) {
+        return null; // Optional enrichment must never erase a warning on error.
+      }
+    }
+
+    return Future.wait(
+      rows.map((row) async {
+        final kind = row.kind;
+        final id = row.tmdbId;
+        if (kind == null ||
+            id == null ||
+            id <= 0 ||
+            row.id <= 0 ||
+            download(row)?.status?.toLowerCase() != 'warning') {
+          return row;
+        }
+        final key = (kind, id);
+        if (details.length >= 4 && !details.containsKey(key)) return row;
+        final detail = await details.putIfAbsent(key, () => read(kind, id));
+        if (!row.isAvailableIn(detail)) return row;
+        return RequestActivityItem(
+          id: row.id,
+          type: row.type,
+          tmdbId: id,
+          title: row.title,
+          posterUrl: row.posterUrl,
+          mediaStatus: 'Available',
+          requestStatus: row.requestStatus,
+          requestedBy: row.requestedBy,
+          is4k: row.is4k,
+        );
+      }),
+    );
+  }
 
   /// Only joined to records the request API lets this viewer see.
   RequestDownload? download(RequestActivityItem item) {
@@ -441,9 +527,16 @@ class RequestQueue {
       return null;
     }
     final source = kind == RequestKind.movie ? 'radarr' : 'sonarr';
-    return items
-        .where((d) => d.tmdbId == id && d.source?.toLowerCase() == source)
-        .firstOrNull;
+    final matches = items.where(
+      (d) => d.tmdbId == id && d.source?.toLowerCase() == source,
+    );
+    return matches
+            .where(
+              (d) => d.needsAttention && d.status?.toLowerCase() != 'warning',
+            )
+            .firstOrNull ??
+        matches.where((d) => d.needsAttention).firstOrNull ??
+        matches.firstOrNull;
   }
 }
 
@@ -597,6 +690,18 @@ abstract final class RequestArtwork {
       ? Uri.parse('https://image.tmdb.org/t/p/w342$path')
       : null;
 
+  /// A genre backdrop, wide enough for a 16:9 browse tile.
+  static Uri? backdrop(String? path) => path != null && _path.hasMatch(path)
+      ? Uri.parse('https://image.tmdb.org/t/p/w780$path')
+      : null;
+
+  /// A studio or network logo, drawn white by TMDB's duotone filter.
+  static Uri? logo(String? path) => path != null && _path.hasMatch(path)
+      ? Uri.parse(
+          'https://image.tmdb.org/t/p/w500_filter(duotone,ffffff,bababa)$path',
+        )
+      : null;
+
   static Uri? absolute(String? value) {
     final url = value == null ? null : Uri.tryParse(value);
     if (url == null ||
@@ -613,15 +718,160 @@ abstract final class RequestArtwork {
   }
 }
 
+/// Display order on Discover. Browse tile rows (genres, studios, networks)
+/// sit after [movies] and [tv].
 enum RequestDiscoverySection {
   recommended('Recommended to request'),
   trending('Trending now'),
+  upcoming('Coming soon to theaters'),
+  tvUpcoming('Coming soon on TV'),
   movies('Popular movies'),
-  tv('Popular TV shows'),
-  upcoming('Coming soon');
+  tv('Popular TV shows');
 
   const RequestDiscoverySection(this.title);
   final String title;
+}
+
+/// A genre tile: name plus one backdrop.
+class RequestGenreTile {
+  const RequestGenreTile(this.id, this.name, {this.backdropPath});
+  final int id;
+  final String name;
+  final String? backdropPath;
+}
+
+/// A studio or network tile: name plus a logo.
+class RequestCompanyTile {
+  const RequestCompanyTile(this.id, this.name, {this.logoPath});
+  final int id;
+  final String name;
+  final String? logoPath;
+}
+
+/// Everything the browse rows show, from /Zorofin/Requests/browse.
+class RequestBrowseTiles {
+  const RequestBrowseTiles({
+    this.movieGenres = const [],
+    this.tvGenres = const [],
+    this.studios = const [],
+    this.networks = const [],
+  });
+
+  factory RequestBrowseTiles.fromJson(Map<String, dynamic> json) {
+    List<T> list<T>(String key, T? Function(int id, String name, Map m) make) {
+      final seen = <int>{};
+      return [
+        for (final m in _maps(json[key]))
+          if ((_int(m['id']) ?? 0) > 0 &&
+              (_string(m['name'])?.trim().isNotEmpty ?? false) &&
+              seen.add(_int(m['id'])!))
+            ?make(_int(m['id'])!, _string(m['name'])!.trim(), m),
+      ];
+    }
+
+    RequestGenreTile genre(int id, String name, Map m) =>
+        RequestGenreTile(id, name, backdropPath: _string(m['backdropPath']));
+    RequestCompanyTile company(int id, String name, Map m) =>
+        RequestCompanyTile(id, name, logoPath: _string(m['logoPath']));
+    return RequestBrowseTiles(
+      movieGenres: list('movieGenres', genre),
+      tvGenres: list('tvGenres', genre),
+      studios: list('studios', company),
+      networks: list('networks', company),
+    );
+  }
+
+  final List<RequestGenreTile> movieGenres;
+  final List<RequestGenreTile> tvGenres;
+  final List<RequestCompanyTile> studios;
+  final List<RequestCompanyTile> networks;
+}
+
+enum RequestBrowseSort {
+  popular('Popular'),
+  newest('Newest'),
+  top('Top rated');
+
+  const RequestBrowseSort(this.title);
+  final String title;
+}
+
+enum RequestBrowseFilter { genre, studio, network }
+
+/// One browse page: a genre, studio or network, sorted.
+class RequestBrowseTarget {
+  const RequestBrowseTarget({
+    required this.kind,
+    required this.filter,
+    required this.id,
+    required this.name,
+    this.logoPath,
+    this.sort = RequestBrowseSort.popular,
+  });
+
+  factory RequestBrowseTarget.genre(RequestGenreTile tile, RequestKind kind) =>
+      RequestBrowseTarget(
+        kind: kind,
+        filter: RequestBrowseFilter.genre,
+        id: tile.id,
+        name: tile.name,
+      );
+  factory RequestBrowseTarget.studio(RequestCompanyTile tile) =>
+      RequestBrowseTarget(
+        kind: RequestKind.movie,
+        filter: RequestBrowseFilter.studio,
+        id: tile.id,
+        name: tile.name,
+        logoPath: tile.logoPath,
+      );
+  factory RequestBrowseTarget.network(RequestCompanyTile tile) =>
+      RequestBrowseTarget(
+        kind: RequestKind.tv,
+        filter: RequestBrowseFilter.network,
+        id: tile.id,
+        name: tile.name,
+        logoPath: tile.logoPath,
+      );
+
+  final RequestKind kind;
+  final RequestBrowseFilter filter;
+  final int id;
+  final String name;
+  final String? logoPath;
+  final RequestBrowseSort sort;
+
+  RequestBrowseTarget sorted(RequestBrowseSort sort) => RequestBrowseTarget(
+    kind: kind,
+    filter: filter,
+    id: id,
+    name: name,
+    logoPath: logoPath,
+    sort: sort,
+  );
+
+  bool get isGenre => filter == RequestBrowseFilter.genre;
+
+  /// Small label above the name, e.g. "Studio · Movies".
+  String get kicker {
+    final kindName = kind == RequestKind.tv ? 'TV shows' : 'Movies';
+    return switch (filter) {
+      RequestBrowseFilter.genre => 'Genre · $kindName',
+      RequestBrowseFilter.studio => 'Studio · $kindName',
+      RequestBrowseFilter.network => 'Network · $kindName',
+    };
+  }
+
+  bool get isValid =>
+      id > 0 &&
+      switch (filter) {
+        RequestBrowseFilter.genre => true,
+        RequestBrowseFilter.studio => kind == RequestKind.movie,
+        RequestBrowseFilter.network => kind == RequestKind.tv,
+      };
+
+  Map<String, String> get query => {'sort': sort.name, filter.name: '$id'};
+
+  String get key => '${kind.name}-${filter.name}-$id-${sort.name}';
 }
 
 class RequestDiscoveryRow {
@@ -765,15 +1015,23 @@ extension Requests on JellyfinClient {
   }) async {
     final term = query.trim();
     final bounded = term.length > 256 ? term.substring(0, 256) : term;
-    if (!const ['trending', 'movies', 'tv', 'upcoming'].contains(category) ||
+    if (!const [
+          'trending',
+          'movies',
+          'tv',
+          'upcoming',
+          'tvUpcoming',
+        ].contains(category) ||
         page < 1 ||
         page > 500) {
       throw const ClientError(ClientErrorKind.invalidResponse);
     }
     final path = bounded.isEmpty
-        ? _routes.discover(
-            category == 'upcoming' ? ['movies', 'upcoming'] : [category],
-          )
+        ? _routes.discover(switch (category) {
+            'upcoming' => ['movies', 'upcoming'],
+            'tvUpcoming' => ['tv', 'upcoming'],
+            _ => [category],
+          })
         : _routes.search;
     final json = await _object(
       path,
@@ -781,6 +1039,33 @@ extension Requests on JellyfinClient {
     );
     return RequestPage(
       _maps(json['results']).map(RequestTitle.fromJson).toList(),
+      totalPages: _int(json['totalPages']),
+    );
+  }
+
+  /// Genre, studio and network tiles. Only call when the server lists
+  /// `requestsBrowse`.
+  Future<RequestBrowseTiles> requestBrowseTiles() async =>
+      RequestBrowseTiles.fromJson(await _object(_routes.browse));
+
+  /// One page of a genre, studio or network, as the viewer.
+  Future<RequestPage> requestCatalog(
+    RequestBrowseTarget target, {
+    int page = 1,
+  }) async {
+    if (!target.isValid || page < 1 || page > 500) {
+      throw const ClientError(ClientErrorKind.invalidResponse);
+    }
+    final json = await _object(
+      _routes.catalog(target.kind == RequestKind.tv ? 'tv' : 'movies'),
+      query: {...target.query, 'page': '$page'},
+    );
+    return RequestPage(
+      _maps(json['results']).map((m) {
+        final title = RequestTitle.fromJson(m);
+        title.mediaType ??= target.kind.name;
+        return title;
+      }).toList(),
       totalPages: _int(json['totalPages']),
     );
   }

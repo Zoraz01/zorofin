@@ -40,7 +40,10 @@ class ServerFeatures {
     this.notificationReads = false,
     this.pickTogether = false,
     this.playbackReports = false,
-  }) : homeRowsContract =
+    this.rewind = false,
+    bool requestsBrowse = false,
+  }) : requestsBrowse = requests && requestsBrowse,
+       homeRowsContract =
            homeRowsContract ?? (homeRows ? HomeRowsContract.legacy : null);
 
   /// Fictional preview only. Real connections discover their own modules.
@@ -80,6 +83,13 @@ class ServerFeatures {
   /// the owner switched collection off; the app then sends nothing.
   final bool playbackReports;
 
+  /// Requests browse tiles (genres, studios, networks) and sorted catalog
+  /// pages, on the plugin's own Requests routes only.
+  final bool requestsBrowse;
+
+  /// The companion's rewind module (version 1): the viewer's year in review.
+  final bool rewind;
+
   /// Versions are negotiated per module; homeSections never enables app rows.
   factory ServerFeatures.fromManifest(Map<String, dynamic> json) {
     if (json['schemaVersion'] != 1 || json['features'] is! Map) {
@@ -112,6 +122,10 @@ class ServerFeatures {
       notificationReads: supports('notificationReads'),
       pickTogether: supports('pickTogether'),
       playbackReports: supports('playbackReports'),
+      rewind: supports('rewind'),
+      requestsBrowse:
+          RequestRoutes.fromManifest(features) == RequestRoutes.zorofin &&
+          supports('requestsBrowse'),
     );
   }
 
@@ -133,7 +147,9 @@ class ServerFeatures {
       other.sportsEvents == sportsEvents &&
       other.notificationReads == notificationReads &&
       other.pickTogether == pickTogether &&
-      other.playbackReports == playbackReports;
+      other.playbackReports == playbackReports &&
+      other.requestsBrowse == requestsBrowse &&
+      other.rewind == rewind;
 
   @override
   int get hashCode => Object.hash(
@@ -151,6 +167,8 @@ class ServerFeatures {
     notificationReads,
     pickTogether,
     playbackReports,
+    requestsBrowse,
+    rewind,
   );
 }
 
@@ -171,7 +189,9 @@ final _ticketId = RegExp(r'^T[a-z0-9]{6,20}$');
 
 /// A support agent's reply to one of the viewer's reports.
 class SupportReply {
+  final String? ticketId;
   const SupportReply({
+    this.ticketId,
     required this.id,
     required this.status,
     required this.issueType,
@@ -196,6 +216,10 @@ class SupportReply {
       throw const ClientError(ClientErrorKind.invalidResponse);
     }
     return SupportReply(
+      ticketId:
+          json['ticketId'] is String && _ticketId.hasMatch(json['ticketId'])
+          ? json['ticketId']
+          : null,
       id: id,
       status: status,
       issueType: issueType,
@@ -227,6 +251,7 @@ class SupportReply {
     'id': id,
     'status': status,
     'issueType': issueType,
+    'ticketId': ?ticketId,
     'affectedMedia': ?affectedMedia,
     'message': message,
     'updatedAt': updatedAt,
@@ -552,6 +577,38 @@ extension ServerExtras on JellyfinClient {
     }
     RequestRoutes.remember(this, null);
     return const ServerFeatures();
+  }
+
+  Future<String> supportThread(String id) async {
+    if (!_ticketId.hasMatch(id)) {
+      throw const ClientError(ClientErrorKind.invalidResponse);
+    }
+    final result = await requestJson([
+      'support',
+      'tickets',
+      id,
+    ], extensionToken: true);
+    if (result is! Map || result['id'] != id || result['messages'] is! List) {
+      throw const ClientError(ClientErrorKind.invalidResponse);
+    }
+    return [
+      for (final m in result['messages'] as List)
+        if (m is Map && m['text'] is String)
+          "${m['role'] == 'viewer' ? 'You' : 'Support'} · ${m['text']}",
+    ].join('\n\n');
+  }
+
+  Future<void> acknowledgeReply(String id, String at) async {
+    if (!_ticketId.hasMatch(id) || at.isEmpty) {
+      throw const ClientError(ClientErrorKind.invalidResponse);
+    }
+    await requestText(
+      ['support', 'notifications', id, 'read'],
+      query: {'updatedAt': at},
+      method: 'POST',
+      extensionToken: true,
+      expectedStatus: 204,
+    );
   }
 
   Future<List<SupportReply>> supportReplies() async {

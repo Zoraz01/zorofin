@@ -25,7 +25,51 @@ Widget _app(Widget child) => MaterialApp(
   home: Scaffold(body: child),
 );
 
+class _Seasons extends PreviewCatalog {
+  @override
+  Future<List<MediaItem>> seasons(String seriesId) async => [
+    for (final id in ['first', 'empty', 'last'])
+      MediaItem(id: id, name: id, type: 'Season'),
+  ];
+
+  @override
+  Future<List<MediaItem>> episodes(String seriesId, String seasonId) async => [
+    if (seasonId != 'empty')
+      for (final number in [1, 2])
+        MediaItem(
+          id: '$seasonId-$number',
+          name: 'Episode $number',
+          type: 'Episode',
+          seriesId: seriesId,
+          seasonId: seasonId,
+          indexNumber: number,
+        ),
+  ];
+}
+
 void main() {
+  test(
+    'adjacent episodes cross empty seasons in both directions and never wrap',
+    () async {
+      final catalog = _Seasons();
+      final first = await catalog.episodes('series', 'first');
+      final last = await catalog.episodes('series', 'last');
+      expect((await catalog.episodeBefore(last.first))?.id, first.last.id);
+      expect((await catalog.episodeAfter(first.last))?.id, last.first.id);
+      expect(await catalog.episodeBefore(first.first), isNull);
+      expect(await catalog.episodeAfter(last.last), isNull);
+      final missing = MediaItem(
+        id: 'missing',
+        name: 'Missing',
+        type: 'Episode',
+        seriesId: 'series',
+        seasonId: 'last',
+      );
+      expect(await catalog.episodeBefore(missing), isNull);
+      expect(await catalog.episodeAfter(missing), isNull);
+    },
+  );
+
   testWidgets(
     'loading and ready controls keep the same timeline and transport geometry',
     (tester) async {
@@ -216,6 +260,8 @@ void main() {
     final episodes = PreviewCatalog.previewEpisodes;
     expect((await catalog.episodeAfter(episodes[0]))?.name, 'The Signal');
     expect(await catalog.episodeAfter(episodes.last), isNull);
+    expect((await catalog.episodeBefore(episodes[1]))?.id, episodes.first.id);
+    expect(await catalog.episodeBefore(episodes.first), isNull);
   });
 
   test('live guide keeps this channel, sorted, with schedules', () async {

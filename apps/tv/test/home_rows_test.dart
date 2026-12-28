@@ -166,10 +166,28 @@ void main() {
         _episode('e5', 's3', played: true),
       ],
     );
-    expect(rows.map((i) => i.id), ['e1', 'e4', 'm']);
+    expect(rows.map((i) => i.id), ['m', 'e1', 'e4']);
   });
 
-  test('season premiere leads twenty older resumes in server order', () {
+  test('recently finished shows interleave with movies before truncation', () {
+    UserData onDay(int day) =>
+        UserData(lastPlayedDate: DateTime.utc(2026, 12, day));
+    final last = _episode('last', 's').withUserData(onDay(23));
+    final next = _episode('next', 's');
+    final middle = _movie('middle').withUserData(onDay(22));
+    final older = _movie('old').withUserData(onDay(20));
+    final newest = _movie('newest').withUserData(onDay(24));
+    final rows = continueWatching(
+      [older, middle, newest],
+      [next],
+      history: [last, _episode('earlier', 's').withUserData(onDay(19))],
+      limit: 3,
+    );
+    expect(rows, [newest, next, middle]);
+    expect(rows[1].resumeTicks, 0);
+  });
+
+  test('undated cards preserve source order and resume selection', () {
     final premiere = MediaItem(
       id: 's4e1',
       name: 'Season premiere',
@@ -178,30 +196,21 @@ void main() {
       parentIndexNumber: 4,
       indexNumber: 1,
     );
-    final older = List.generate(20, (i) => _movie('old-$i'));
-    final next = [premiere, _episode('other', 'other-show')];
-    final rows = continueWatching(older, next);
-    expect(rows.map((i) => i.id), ['s4e1', 'other', ...older.map((i) => i.id)]);
-    expect(rows.first.resumeTicks, 0);
-    expect(rows.first.parentIndexNumber, 4);
-    expect(rows.first.indexNumber, 1);
-    expect(continueWatching(older, next, limit: 1), [premiere]);
-  });
-
-  test('resume position replaces a suggestion without changing show rank', () {
-    final older = _episode('older', 'older-show', position: 10);
-    final resumed = _episode('resumed', 'current-show', position: 120000000);
+    final sanji = _episode('sanji', 'one-pace', position: 4816070000);
+    final older = List.generate(3, (i) => _movie('old-$i'));
     final rows = continueWatching(
-      [older, resumed],
-      [
-        _episode('premiere', 'recent-show'),
-        _episode('resumed', 'current-show'),
-        _episode('following', 'current-show'),
-        older,
-      ],
+      [sanji, ...older],
+      [premiere, _episode('riku', 'one-pace'), _episode('other', 'other-show')],
     );
-    expect(rows.map((i) => i.id), ['premiere', 'resumed', 'older']);
-    expect(rows[1].resumeTicks, 120000000);
+    expect(rows.map((i) => i.id), [
+      'sanji',
+      ...older.map((i) => i.id),
+      's4e1',
+      'other',
+    ]);
+    expect(rows.first.resumeTicks, 4816070000);
+    expect(rows[4].parentIndexNumber, 4);
+    expect(continueWatching([sanji, ...older], [premiere], limit: 1), [sanji]);
   });
 
   test('malformed, missing-series, watched and bounded activity', () {
@@ -309,6 +318,45 @@ void main() {
     expect(validTeams(List.filled(13, 'Team')), isFalse);
     expect(ClientHomeRows.teamMatches('Knicks at Celtics', ['Knicks']), isTrue);
     expect(ClientHomeRows.teamMatches('Knickerbocker', ['Knick']), isFalse);
+  });
+
+  test('sports row: only your teams, on now or starting within the hour', () {
+    final now = DateTime.utc(2026, 10, 27, 18);
+    final channel = MediaItem(
+      id: 'ch',
+      name: 'TNT Sports 1',
+      type: 'TvChannel',
+    );
+    LiveProgram program(String id, String name, int startMinutes) =>
+        LiveProgram(
+          id: id,
+          channelId: 'ch',
+          name: name,
+          isSports: true,
+          start: now.add(Duration(minutes: startMinutes)),
+          end: now.add(Duration(minutes: startMinutes + 150)),
+        );
+    final programs = [
+      program('generic', 'TNT Sports 1', -30),
+      program('now', 'Washington Wizards at Boston Celtics', -30),
+      program('soon', 'Manchester United vs Chelsea', 45),
+      program('tonight', 'Washington Commanders at Dallas Cowboys', 300),
+    ];
+    List<String> ids(List<String> teams) => ClientHomeRows.sports(
+      programs,
+      channels: [channel],
+      teams: teams,
+      now: now,
+    ).map((c) => c.id).toList();
+    expect(ids(const []), isEmpty);
+    expect(
+      ids(const [
+        'Washington Wizards',
+        'Manchester United',
+        'Washington Commanders',
+      ]),
+      ['now', 'soon'],
+    );
   });
 
   test('client rows follow the contract order; server fills gaps', () {

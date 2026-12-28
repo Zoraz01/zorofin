@@ -1,9 +1,13 @@
-> **Zorofin fork of video_player_android 2.9.5.** The only changes: ExoPlayer
-> is built with `DefaultRenderersFactory` in `EXTENSION_RENDERER_MODE_ON`, and
-> Jellyfin's prebuilt Media3 FFmpeg decoder (GPL-3.0) is added, so DTS and
-> TrueHD play on devices without those decoders. Android tests and the example
-> were removed. To update, copy the new upstream release and reapply the two
-> `ExoPlayer.Builder` edits and the Gradle dependency (search for "Zorofin").
+> **Zorofin fork of video_player_android 2.9.5.** ExoPlayer uses
+> `DefaultRenderersFactory` in `EXTENSION_RENDERER_MODE_ON` with Jellyfin's
+> prebuilt Media3 FFmpeg decoder (GPL-3.0) for DTS and TrueHD.
+> `ExoPlayerEventListener.onEvents` keeps active buffering separate from
+> a viewer pause. Forward play intent while buffering only when the player
+> is ready to play on recovery and playback is unsuppressed. Preserve the
+> independent buffering events used by Auto quality and playback recovery.
+> On upstream updates reapply both builder edits, the Gradle dependency and
+> the listener change. Repeat the Fire TV stall and pause checks.
+> The upstream Android tests and example are omitted here.
 
 # video\_player\_android
 
