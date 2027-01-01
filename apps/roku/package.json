@@ -11,10 +11,10 @@
     "sim": "node tool/package.js && brs-cli out/zorofin-roku.zip -e"
   },
   "devDependencies": {
-    "@rokucommunity/bslint": "0.8.47",
-    "brighterscript": "0.73.8",
-    "brs-node": "2.6.2",
-    "brs-scenegraph": "0.6.2",
+    "@rokucommunity/bslint": "0.8.50",
+    "brighterscript": "0.73.10",
+    "brs-node": "2.7.3",
+    "brs-scenegraph": "0.7.3",
     "lucide-static": "0.460.0"
   }
 }
